@@ -1145,9 +1145,9 @@ async function sendEmailNotification({
       secure: port === 465,
       requireTLS: port === 587,
       auth: { user, pass },
-      connectionTimeout: 10000,
-      greetingTimeout: 10000,
-      socketTimeout: 15000,
+      connectionTimeout: 4500,
+      greetingTimeout: 4500,
+      socketTimeout: 7500,
     });
     const info = await transporter.sendMail({
       from,
@@ -1300,26 +1300,36 @@ async function sendEmailNotification({
 
   // 4. Sandbox Fallback ONLY when no SMTP / Email API secret is configured on the server yet
   try {
-    const testAccount = await nodemailer.createTestAccount();
-    const ethTransporter = nodemailer.createTransport({
-      host: "smtp.ethereal.email",
-      port: 587,
-      secure: false,
-      auth: {
-        user: testAccount.user,
-        pass: testAccount.pass,
-      },
-      connectionTimeout: 10000,
-    });
-    const info = await ethTransporter.sendMail({
-      from,
-      replyTo: effectiveReplyTo,
-      to,
-      subject,
-      text: plainText,
-      html,
-    });
-    const previewUrl = nodemailer.getTestMessageUrl(info) || undefined;
+    const etherealPromise = (async () => {
+      const testAccount = await nodemailer.createTestAccount();
+      const ethTransporter = nodemailer.createTransport({
+        host: "smtp.ethereal.email",
+        port: 587,
+        secure: false,
+        auth: {
+          user: testAccount.user,
+          pass: testAccount.pass,
+        },
+        connectionTimeout: 3000,
+        greetingTimeout: 3000,
+        socketTimeout: 4000,
+      });
+      const info = await ethTransporter.sendMail({
+        from,
+        replyTo: effectiveReplyTo,
+        to,
+        subject,
+        text: plainText,
+        html,
+      });
+      return { info, previewUrl: nodemailer.getTestMessageUrl(info) || undefined };
+    })();
+
+    const timeoutPromise = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("Ethereal sandbox timeout")), 3500)
+    );
+
+    const { info, previewUrl } = await Promise.race([etherealPromise, timeoutPromise]);
     console.log(
       `[Email Sandbox (ethereal - GMAIL_APP_PASSWORD not set)] From: ${from} | To: ${to} | MessageId: ${info.messageId}${
         previewUrl ? ` | Preview: ${previewUrl}` : ""
@@ -6056,8 +6066,8 @@ Return ONLY valid JSON with this structure:
     }
 
     if (section === "service") {
-      // Standard consultation/quote service requests without direct payment are allowed with NOT_REQUIRED
-      if (Number(amount) <= 0 && !paymentId && !cleanStatus) {
+      // Standard consultation/quote service requests without direct payment are allowed with NOT_REQUIRED / FREE
+      if (Number(amount) <= 0 && !paymentId && (!cleanStatus || cleanStatus === "NOT_REQUIRED" || cleanStatus === "FREE")) {
         return { ok: true, status: "NOT_REQUIRED" };
       }
       // Paid service bookings (e.g. UPI QR advance / Razorpay) verify transaction status
@@ -6935,7 +6945,8 @@ Return ONLY valid JSON with this structure:
       const resolvedChatId =
         chatId || (section === "service" ? `chat-svc-${finalUid}` : section === "workshop" ? `chat-wksp-${finalUid}` : undefined);
 
-      // 4. Build section-specific automated email & dispatch from scoders82@gmail.com
+      // 4. Build provisional record & PERSIST IMMEDIATELY to database before SMTP dispatch
+      //    so slow/blocked mail transport can never lose a client's registration or UID!
       const provisionalRecord: RegistrationUidRecord = {
         uid: finalUid,
         section,
@@ -6960,27 +6971,8 @@ Return ONLY valid JSON with this structure:
         status: "ACTIVE",
         confirmationEmailSent: false,
       };
-      const { subject, html } = buildSectionEmailPayload(req, provisionalRecord, actionUrl);
 
-      const emailRes = await sendEmailNotification({
-        to: cleanEmail,
-        subject,
-        html,
-        from: `"S-CODERS (Bharat Tech Developers)" <${OFFICIAL_SCODERS_EMAIL}>`,
-        replyTo: OFFICIAL_SCODERS_EMAIL,
-      });
-
-      const newRecord: RegistrationUidRecord = {
-        ...provisionalRecord,
-        confirmationEmailSent: Boolean(emailRes.success),
-        confirmationEmailSentAt: emailRes.success ? new Date().toISOString() : undefined,
-        realEmailDelivered: Boolean(emailRes.realEmailDelivered),
-        deliveryMode: emailRes.deliveryMode,
-        emailFrom: OFFICIAL_SCODERS_EMAIL,
-        emailMessageId: emailRes.messageId,
-      };
-
-      const hydrated = ensureHydratedRecordsInAppState(appState, newRecord, {
+      const hydrated = ensureHydratedRecordsInAppState(appState, provisionalRecord, {
         chatId: resolvedChatId,
         paymentMethod: metadata?.paymentMethod,
       });
@@ -6995,31 +6987,104 @@ Return ONLY valid JSON with this structure:
         registrationUid: finalUid,
       });
       saveStoredAuthData(authData);
+      saveStoredAppState(appState);
 
-      appendEmailDispatchLog(appState, {
-        section,
+      // 5. Build section-specific automated email & dispatch from scoders82@gmail.com (with 7.5s response guard)
+      const { subject, html } = buildSectionEmailPayload(req, provisionalRecord, actionUrl);
+      const emailPromise = sendEmailNotification({
         to: cleanEmail,
-        from: OFFICIAL_SCODERS_EMAIL,
         subject,
-        uid: finalUid,
-        dedupeKey: computedDedupeKey,
-        itemTitle: cleanItemTitle,
-        status: emailRes.success ? "SENT" : "FAILED",
-        messageId: emailRes.messageId,
-        previewUrl: emailRes.previewUrl,
-        simulated: emailRes.simulated,
-        realEmailDelivered: emailRes.realEmailDelivered,
-        deliveryMode: emailRes.deliveryMode,
-        error: emailRes.error,
-        detailsSummary:
-          section === "service"
-            ? `Service: ${cleanItemTitle} | Safe-keeping & recovery notice included`
-            : section === "workshop"
-            ? `Workshop: ${cleanItemTitle} | Date: ${metadata?.date || "TBD"} | Mid-session rejoin instructions included`
-            : `Event: ${cleanItemTitle} | Venue: ${metadata?.location || "TBD"} | Date: ${metadata?.date || "TBD"} ${metadata?.time || ""}`,
+        html,
+        from: `"S-CODERS (Bharat Tech Developers)" <${OFFICIAL_SCODERS_EMAIL}>`,
+        replyTo: OFFICIAL_SCODERS_EMAIL,
       });
 
-      saveStoredAppState(appState);
+      const recordEmailOutcome = (emailRes: {
+        success: boolean;
+        simulated: boolean;
+        realEmailDelivered: boolean;
+        deliveryMode: EmailDeliveryMode;
+        messageId?: string;
+        previewUrl?: string;
+        error?: string;
+      }) => {
+        const latestState = getStoredAppState();
+        const latestUids: RegistrationUidRecord[] = Array.isArray(latestState["db_registration_uids"])
+          ? [...latestState["db_registration_uids"]]
+          : [];
+        const idx = latestUids.findIndex((r) => String(r?.uid || "").trim().toUpperCase() === finalUid);
+        if (idx >= 0) {
+          latestUids[idx] = {
+            ...latestUids[idx],
+            confirmationEmailSent: Boolean(emailRes.success),
+            confirmationEmailSentAt: emailRes.success ? new Date().toISOString() : latestUids[idx].confirmationEmailSentAt,
+            realEmailDelivered: Boolean(emailRes.realEmailDelivered),
+            deliveryMode: emailRes.deliveryMode,
+            emailFrom: OFFICIAL_SCODERS_EMAIL,
+            emailMessageId: emailRes.messageId,
+          };
+          latestState["db_registration_uids"] = latestUids;
+        }
+        appendEmailDispatchLog(latestState, {
+          section,
+          to: cleanEmail,
+          from: OFFICIAL_SCODERS_EMAIL,
+          subject,
+          uid: finalUid,
+          dedupeKey: computedDedupeKey,
+          itemTitle: cleanItemTitle,
+          status: emailRes.success ? "SENT" : "FAILED",
+          messageId: emailRes.messageId,
+          previewUrl: emailRes.previewUrl,
+          simulated: emailRes.simulated,
+          realEmailDelivered: emailRes.realEmailDelivered,
+          deliveryMode: emailRes.deliveryMode,
+          error: emailRes.error,
+          detailsSummary:
+            section === "service"
+              ? `Service: ${cleanItemTitle} | Safe-keeping & recovery notice included`
+              : section === "workshop"
+              ? `Workshop: ${cleanItemTitle} | Date: ${metadata?.date || "TBD"} | Mid-session rejoin instructions included`
+              : `Event: ${cleanItemTitle} | Venue: ${metadata?.location || "TBD"} | Date: ${metadata?.date || "TBD"} ${metadata?.time || ""}`,
+        });
+        saveStoredAppState(latestState);
+        return idx >= 0 ? latestUids[idx] : undefined;
+      };
+
+      const emailRaceResult = await Promise.race([
+        emailPromise,
+        new Promise<"TIMEOUT">((resolve) => setTimeout(() => resolve("TIMEOUT"), 7500)),
+      ]);
+
+      if (emailRaceResult === "TIMEOUT") {
+        // Still record outcome when SMTP finishes in background without blocking the UI
+        void emailPromise.then(recordEmailOutcome).catch(() => {});
+        return res.json({
+          success: true,
+          deduplicated: false,
+          uid: finalUid,
+          validFrom,
+          validUntil,
+          emailSent: false,
+          emailQueued: true,
+          realEmailDelivered: false,
+          deliveryMode: "queued",
+          emailFrom: OFFICIAL_SCODERS_EMAIL,
+          record: provisionalRecord,
+          hydrated,
+          clientAccount: sanitizeClientAccountForResponse(linkedAcc),
+        });
+      }
+
+      const updatedRecord = recordEmailOutcome(emailRaceResult) || {
+        ...provisionalRecord,
+        confirmationEmailSent: Boolean(emailRaceResult.success),
+        confirmationEmailSentAt: emailRaceResult.success ? new Date().toISOString() : undefined,
+        realEmailDelivered: Boolean(emailRaceResult.realEmailDelivered),
+        deliveryMode: emailRaceResult.deliveryMode,
+        emailFrom: OFFICIAL_SCODERS_EMAIL,
+        emailMessageId: emailRaceResult.messageId,
+      };
 
       return res.json({
         success: true,
@@ -7027,19 +7092,141 @@ Return ONLY valid JSON with this structure:
         uid: finalUid,
         validFrom,
         validUntil,
-        emailSent: Boolean(emailRes.success),
-        realEmailDelivered: Boolean(emailRes.realEmailDelivered),
-        deliveryMode: emailRes.deliveryMode,
+        emailSent: Boolean(emailRaceResult.success),
+        realEmailDelivered: Boolean(emailRaceResult.realEmailDelivered),
+        deliveryMode: emailRaceResult.deliveryMode,
         emailFrom: OFFICIAL_SCODERS_EMAIL,
-        previewUrl: emailRes.previewUrl,
-        emailError: emailRes.error,
-        record: newRecord,
+        previewUrl: emailRaceResult.previewUrl,
+        emailError: emailRaceResult.error,
+        record: updatedRecord,
         hydrated,
         clientAccount: sanitizeClientAccountForResponse(linkedAcc),
       });
     } catch (err: any) {
       console.error("Unified Registration & Notify Error:", err);
       return res.status(500).json({ success: false, error: err?.message || "Failed to register and send notification." });
+    }
+  });
+
+  // Alias bridge for direct /api/services/register calls (persists + sends email cleanly)
+  app.post("/api/services/register", async (req, res) => {
+    try {
+      const b = req.body || {};
+      const cleanEmail = String(b?.clientProfile?.email || b?.clientEmail || b?.email || "").trim().toLowerCase();
+      const cleanName = String(b?.clientProfile?.name || b?.clientName || b?.name || "Registered Client").trim();
+      if (!isValidEmailAddress(cleanEmail)) {
+        return res.status(400).json({ success: false, error: "Valid client email address is required." });
+      }
+      const appState = getStoredAppState();
+      const itemId = String(b?.serviceId || b?.itemId || "digital-marketing").trim();
+      const itemTitle = String(b?.selectedServiceTitle || b?.itemTitle || "S-CODERS Custom Service").trim();
+      const rawReqUid = typeof b?.uniqueKey === "string" ? b.uniqueKey.replace(/\s+/g, "").trim().toUpperCase() : "";
+      const existingAllUids = collectAllExistingUids(appState);
+      const finalUid =
+        rawReqUid && /^[A-Z0-9-]{4,64}$/.test(rawReqUid) && !existingAllUids.has(rawReqUid)
+          ? rawReqUid
+          : generateCollisionFreeUid("service", itemId, appState);
+      const { validFrom, validUntil } = computeUidValidityWindow("service");
+      const resolvedChatId = b?.chatId || `chat-svc-${finalUid}`;
+
+      const newRecord: RegistrationUidRecord = {
+        uid: finalUid,
+        section: "service",
+        itemId,
+        itemTitle,
+        clientName: cleanName,
+        clientEmail: cleanEmail,
+        clientPhone: b?.clientProfile?.phone || b?.clientPhone || undefined,
+        clientOrg: b?.clientProfile?.company || b?.clientOrg || undefined,
+        amount: Number(b?.amount) || 0,
+        currency: "INR",
+        paymentStatus: "NOT_REQUIRED",
+        dedupeKey: `service:reg:${cleanEmail}:${itemId.toLowerCase()}:${Date.now()}`,
+        chatId: resolvedChatId,
+        metadata: {
+          requirements: b?.projectRequirements || b?.requirements || "",
+          notes: b?.notes || b?.projectRequirements || "",
+          budget: b?.budget || "TBD",
+          timeline: b?.timeline || "TBD",
+          ...(b?.metadata && typeof b.metadata === "object" ? b.metadata : {}),
+        },
+        issuedAt: validFrom,
+        validFrom,
+        validUntil,
+        status: "ACTIVE",
+        confirmationEmailSent: false,
+      };
+
+      const hydrated = ensureHydratedRecordsInAppState(appState, newRecord, { chatId: resolvedChatId });
+      const authData = getStoredAuthData();
+      const linkedAcc = upsertServerClientAccount(authData, appState, {
+        email: cleanEmail,
+        name: cleanName,
+        phone: newRecord.clientPhone,
+        company: newRecord.clientOrg,
+        registrationUid: finalUid,
+      });
+      saveStoredAuthData(authData);
+      saveStoredAppState(appState);
+
+      const { subject, html } = buildSectionEmailPayload(req, newRecord);
+      const emailRes = await sendEmailNotification({
+        to: cleanEmail,
+        subject,
+        html,
+        from: `"S-CODERS (Bharat Tech Developers)" <${OFFICIAL_SCODERS_EMAIL}>`,
+        replyTo: OFFICIAL_SCODERS_EMAIL,
+      });
+
+      const latestState = getStoredAppState();
+      const latestUids: RegistrationUidRecord[] = Array.isArray(latestState["db_registration_uids"])
+        ? [...latestState["db_registration_uids"]]
+        : [];
+      const uIdx = latestUids.findIndex((r) => String(r?.uid || "").trim().toUpperCase() === finalUid);
+      if (uIdx >= 0) {
+        latestUids[uIdx] = {
+          ...latestUids[uIdx],
+          confirmationEmailSent: Boolean(emailRes.success),
+          confirmationEmailSentAt: emailRes.success ? new Date().toISOString() : undefined,
+          realEmailDelivered: Boolean(emailRes.realEmailDelivered),
+          deliveryMode: emailRes.deliveryMode,
+          emailFrom: OFFICIAL_SCODERS_EMAIL,
+          emailMessageId: emailRes.messageId,
+        };
+        latestState["db_registration_uids"] = latestUids;
+      }
+      appendEmailDispatchLog(latestState, {
+        section: "service",
+        to: cleanEmail,
+        from: OFFICIAL_SCODERS_EMAIL,
+        subject,
+        uid: finalUid,
+        itemTitle,
+        status: emailRes.success ? "SENT" : "FAILED",
+        messageId: emailRes.messageId,
+        previewUrl: emailRes.previewUrl,
+        simulated: emailRes.simulated,
+        realEmailDelivered: emailRes.realEmailDelivered,
+        deliveryMode: emailRes.deliveryMode,
+        error: emailRes.error,
+        detailsSummary: `Service: ${itemTitle}`,
+      });
+      saveStoredAppState(latestState);
+
+      return res.json({
+        success: true,
+        uid: finalUid,
+        emailSent: Boolean(emailRes.success),
+        realEmailDelivered: Boolean(emailRes.realEmailDelivered),
+        deliveryMode: emailRes.deliveryMode,
+        previewUrl: emailRes.previewUrl,
+        emailError: emailRes.error,
+        record: uIdx >= 0 ? latestUids[uIdx] : newRecord,
+        hydrated,
+        clientAccount: sanitizeClientAccountForResponse(linkedAcc),
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || "Service registration failed." });
     }
   });
 
@@ -7521,9 +7708,22 @@ Return ONLY valid JSON with this structure:
         messageId: emailRes.messageId,
         previewUrl: emailRes.previewUrl,
         simulated: emailRes.simulated,
+        realEmailDelivered: emailRes.realEmailDelivered,
+        deliveryMode: emailRes.deliveryMode,
+        error: emailRes.error,
         detailsSummary: `6-digit email verification OTP dispatched for ${sectionLabel} recovery.`,
       });
       saveStoredAppState(appState);
+
+      if (!emailRes.success) {
+        return res.status(502).json({
+          success: false,
+          error: emailRes.error || `Unable to deliver verification code to ${cleanEmail}. Please verify email configuration or retry.`,
+          emailFrom: OFFICIAL_SCODERS_EMAIL,
+          deliveryMode: emailRes.deliveryMode,
+          realEmailDelivered: false,
+        });
+      }
 
       return res.json({
         success: true,
@@ -7783,7 +7983,7 @@ Return ONLY valid JSON with this structure:
       const authData = getStoredAuthData();
 
       const looksLikeUid =
-        /^(BTD-|SC-EVT-|REG-|EVT-)/i.test(rawIdentifier) || !rawIdentifier.includes("@");
+        /^(BTD-|SC-EVT-|REG-|EVT-|SCD-DM-|TKT-)/i.test(rawIdentifier) || !rawIdentifier.includes("@");
 
       // Path A: Login directly with a Unique Registration Code (UID)
       if (looksLikeUid) {

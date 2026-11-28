@@ -15,16 +15,18 @@ import {
 import { 
   getDynamicServices, saveDynamicServices, 
   getDynamicWorkshops, saveDynamicWorkshops, 
+  getDynamicEvents, saveDynamicEvents,
   getDynamicInvoices, saveDynamicInvoices,
   getDynamicNetworking, saveDynamicNetworking,
   DynamicInvoice
 } from '../utils/dynamicData';
-import { Service, WorkshopEvent, ServiceEnquiry, GeneralMessage, NetworkingAchievement, CandidateApplication } from '../types';
+import { Service, WorkshopEvent, SCODERSEvent, ServiceEnquiry, GeneralMessage, NetworkingAchievement, CandidateApplication } from '../types';
 import { sanitizeWhatsappUrl } from '../utils/workshopWhatsapp';
 import {
   evaluateRegistrationWindow,
   getTodayIsoDateIst,
   normalizeIsoDateOnly,
+  RegistrationControlStatus,
 } from '../utils/registrationWindow';
 import { 
   DatabaseEngine, ServiceRegistration, WorkshopRegistration, 
@@ -92,6 +94,8 @@ export default function AdminConsole({ onClose, onRefreshData }: AdminConsolePro
   // Dynamic Data States
   const [services, setServices] = useState<Service[]>([]);
   const [workshops, setWorkshops] = useState<WorkshopEvent[]>([]);
+  const [events, setEvents] = useState<SCODERSEvent[]>([]);
+  const [eventRegFeedback, setEventRegFeedback] = useState<string | null>(null);
   const [invoices, setInvoices] = useState<DynamicInvoice[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
   const [enquiries, setEnquiries] = useState<ServiceEnquiry[]>([]);
@@ -176,6 +180,7 @@ export default function AdminConsole({ onClose, onRefreshData }: AdminConsolePro
   const loadAllData = () => {
     setServices(getDynamicServices());
     setWorkshops(getDynamicWorkshops());
+    setEvents(getDynamicEvents());
     setInvoices(getDynamicInvoices());
     setNetworkingMoments(getDynamicNetworking());
     
@@ -669,6 +674,47 @@ export default function AdminConsole({ onClose, onRefreshData }: AdminConsolePro
     setWorkshopRegStartDate(getTodayIsoDateIst());
     setWorkshopRegEndDate('');
     setWorkshopDateError(null);
+  };
+
+  // EVENT REGISTRATION ACCESS & DATE CONTROL
+  const handleUpdateEventWindow = (
+    eventId: string,
+    patch: {
+      registrationStatus?: RegistrationControlStatus;
+      registrationStartDate?: string;
+      registrationEndDate?: string;
+    }
+  ) => {
+    const currentEvents = events.length > 0 ? events : getDynamicEvents();
+    const updated = currentEvents.map((evt) => {
+      if (evt.id !== eventId) return evt;
+      const nextStart =
+        patch.registrationStartDate !== undefined
+          ? normalizeIsoDateOnly(patch.registrationStartDate) || evt.registrationStartDate
+          : evt.registrationStartDate;
+      const nextEnd =
+        patch.registrationEndDate !== undefined
+          ? normalizeIsoDateOnly(patch.registrationEndDate) || evt.registrationEndDate
+          : evt.registrationEndDate;
+      const nextControl = patch.registrationStatus ?? evt.registrationStatus ?? 'auto';
+      return {
+        ...evt,
+        registrationStatus: nextControl,
+        registrationStartDate: nextStart,
+        registrationEndDate: nextEnd,
+        status: nextControl === 'closed' ? ('completed' as const) : ('upcoming' as const),
+      };
+    });
+    setEvents(updated);
+    saveDynamicEvents(updated);
+    const target = updated.find((e) => e.id === eventId);
+    if (target) {
+      setEventRegFeedback(
+        `Updated "${target.name}" (${target.registrationStatus?.toUpperCase() || 'AUTO'}, ${target.registrationStartDate || 'Open'} → ${target.registrationEndDate || 'TBA'}).`
+      );
+      setTimeout(() => setEventRegFeedback(null), 5000);
+    }
+    if (onRefreshData) onRefreshData();
   };
 
   // INVOICE CRUD
@@ -2641,6 +2687,168 @@ export default function AdminConsole({ onClose, onRefreshData }: AdminConsolePro
                           </div>
                         </div>
                       ))}
+                    </div>
+                  </div>
+
+                  {/* Admin Control Panel for Events (Open / Close / Dates) */}
+                  <div className="lg:col-span-12 border-t border-white/5 pt-8 mt-2 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <h3 className="font-display font-bold text-lg text-white flex items-center gap-2">
+                          <ShieldCheck className="w-5 h-5 text-brand-teal" />
+                          Event Registration Access &amp; Deadline Controls ({events.length})
+                        </h3>
+                        <p className="text-gray-400 text-xs font-sans">
+                          Instantly open, close, or extend registration dates for any S-CODERS public event (including the Free Pass Summit). Changes sync live to the Events page and server validation.
+                        </p>
+                      </div>
+                      {eventRegFeedback && (
+                        <span className="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-mono text-[11px]">
+                          {eventRegFeedback}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {events.map((evt) => {
+                        const evalWin = evaluateRegistrationWindow({
+                          section: 'event',
+                          itemId: evt.id,
+                          itemTitle: evt.name,
+                          startDate: evt.registrationStartDate,
+                          endDate: evt.registrationEndDate,
+                          statusOverride: evt.status,
+                          registrationStatus: evt.registrationStatus,
+                        });
+                        const controlMode: RegistrationControlStatus =
+                          evt.registrationStatus || evalWin.registrationStatus || 'auto';
+
+                        return (
+                          <div
+                            key={evt.id}
+                            className="bg-brand-dark/55 border border-white/10 rounded-2xl p-5 space-y-4"
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-[10px] font-mono uppercase tracking-widest px-2 py-0.5 rounded bg-white/5 border border-white/10 text-gray-300">
+                                    {evt.category}
+                                  </span>
+                                  {evt.ticketPrice === 0 ? (
+                                    <span className="text-[10px] font-mono font-bold uppercase tracking-widest px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
+                                      FREE PASS (₹0)
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] font-mono font-bold uppercase tracking-widest px-2 py-0.5 rounded bg-brand-teal/10 border border-brand-teal/25 text-brand-teal">
+                                      ₹{evt.ticketPrice} Pass
+                                    </span>
+                                  )}
+                                  <span
+                                    className={`text-[10px] font-mono font-bold uppercase tracking-widest px-2 py-0.5 rounded border ${
+                                      evalWin.allowed
+                                        ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                                        : evalWin.status === 'NOT_STARTED'
+                                        ? 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+                                        : 'bg-red-500/15 border-red-500/30 text-red-300'
+                                    }`}
+                                  >
+                                    {evalWin.allowed
+                                      ? 'REG OPEN'
+                                      : evalWin.status === 'NOT_STARTED'
+                                      ? 'OPENS SOON'
+                                      : 'REG CLOSED'}
+                                  </span>
+                                </div>
+                                <h4 className="font-display font-bold text-sm text-white leading-snug">
+                                  {evt.name}
+                                </h4>
+                                <p className="text-[11px] font-mono text-gray-500">
+                                  Event Date: {evt.date} • ID: {evt.id}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-[9px] font-mono text-brand-teal uppercase tracking-widest mb-1">
+                                  Reg Start Date
+                                </label>
+                                <input
+                                  type="date"
+                                  value={normalizeIsoDateOnly(evt.registrationStartDate) || evalWin.startDate || ''}
+                                  onChange={(e) =>
+                                    handleUpdateEventWindow(evt.id, {
+                                      registrationStartDate: e.target.value,
+                                    })
+                                  }
+                                  className="w-full bg-brand-dark border border-white/15 rounded-xl px-3 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-brand-teal"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[9px] font-mono text-amber-400 uppercase tracking-widest mb-1">
+                                  Reg Closing Date
+                                </label>
+                                <input
+                                  type="date"
+                                  value={normalizeIsoDateOnly(evt.registrationEndDate) || evalWin.endDate || ''}
+                                  min={normalizeIsoDateOnly(evt.registrationStartDate) || undefined}
+                                  onChange={(e) =>
+                                    handleUpdateEventWindow(evt.id, {
+                                      registrationEndDate: e.target.value,
+                                    })
+                                  }
+                                  className="w-full bg-brand-dark border border-white/15 rounded-xl px-3 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-amber-400"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <span className="text-[10px] font-mono text-gray-500 uppercase tracking-wider mr-1">
+                                Access:
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateEventWindow(evt.id, { registrationStatus: 'open' })
+                                }
+                                className={`px-3 py-1.5 rounded-xl text-[10px] font-mono font-bold uppercase tracking-wider border transition-all cursor-pointer ${
+                                  controlMode === 'open'
+                                    ? 'bg-emerald-500 text-brand-dark border-emerald-400'
+                                    : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20'
+                                }`}
+                              >
+                                Open Registration
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateEventWindow(evt.id, { registrationStatus: 'auto' })
+                                }
+                                className={`px-3 py-1.5 rounded-xl text-[10px] font-mono font-bold uppercase tracking-wider border transition-all cursor-pointer ${
+                                  controlMode === 'auto'
+                                    ? 'bg-brand-teal text-brand-dark border-brand-teal'
+                                    : 'bg-brand-teal/10 text-brand-teal border-brand-teal/30 hover:bg-brand-teal/20'
+                                }`}
+                              >
+                                By Dates (Auto)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateEventWindow(evt.id, { registrationStatus: 'closed' })
+                                }
+                                className={`px-3 py-1.5 rounded-xl text-[10px] font-mono font-bold uppercase tracking-wider border transition-all cursor-pointer ${
+                                  controlMode === 'closed'
+                                    ? 'bg-red-500 text-white border-red-400'
+                                    : 'bg-red-500/10 text-red-300 border-red-500/30 hover:bg-red-500/20'
+                                }`}
+                              >
+                                Close Registration
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
 

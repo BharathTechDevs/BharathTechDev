@@ -30,7 +30,7 @@ const ADMIN_ACCOUNTS = [
 const isUidIdentifier = (val: string): boolean => {
   const clean = String(val || '').trim();
   if (!clean) return false;
-  return /^(BTD-|SC-EVT-|REG-|EVT-|TKT-)/i.test(clean) || (!clean.includes('@') && clean.length >= 4);
+  return /^(BTD-|SC-EVT-|REG-|EVT-|SCD-DM-|TKT-)/i.test(clean) || (!clean.includes('@') && clean.length >= 4);
 };
 
 interface AuthPortalProps {

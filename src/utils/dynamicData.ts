@@ -112,10 +112,10 @@ const DEFAULT_SCODERS_EVENTS: SCODERSEvent[] = [
     category: 'community',
     ticketPrice: 0,
     status: 'upcoming',
-    registrationStatus: 'auto',
+    registrationStatus: 'open',
     featured: true,
     registrationStartDate: '2026-11-01',
-    registrationEndDate: '2027-01-30',
+    registrationEndDate: '2027-12-31',
     eventPhotos: [
       {
         id: 'pa-1',

@@ -3,10 +3,13 @@ import {
   TrendingUp, Sparkles, Target, Users, Globe, Video, Mail, 
   Search, BarChart3, Bot, ShieldCheck, CheckCircle2, ArrowRight, 
   HelpCircle, Send, Copy, Check, Lock, Smartphone, Laptop, FileText,
-  DollarSign, Award, Layers, Zap, MessageCircle, Shield, RefreshCw, AlertCircle, Play, RotateCcw
+  DollarSign, Award, Layers, Zap, MessageCircle, Shield, RefreshCw, AlertCircle, Play, RotateCcw,
+  ExternalLink
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { DatabaseEngine, ServiceRegistration } from '../utils/dbEngine';
+import { DatabaseEngine } from '../utils/dbEngine';
+import { AppUser } from '../types';
+import { buildPublicShareUrl } from '../utils/shareUrl';
 
 interface DigitalMarketingProps {
   onNavigate?: (view: string) => void;
@@ -25,6 +28,7 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
 
   // Live Gemini AI Execution States
   const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
   const [aiAdvisorResult, setAiAdvisorResult] = useState<string | null>(null);
   const [competitorResult, setCompetitorResult] = useState<string | null>(null);
   const [contentStudioResult, setContentStudioResult] = useState<string | null>(null);
@@ -40,25 +44,26 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
 
   const executeAiToolRequest = async (tool: string, payload: any) => {
     setAiLoading(true);
+    setAiError(null);
     try {
       const res = await fetch(`/api/digital-marketing/${tool}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
         if (tool === 'ai-advisor') setAiAdvisorResult(data.analysis);
         if (tool === 'competitor-audit') setCompetitorResult(data.audit);
         if (tool === 'content-studio') setContentStudioResult(data.content);
         if (tool === 'campaign-simulator') setSimulatorResult(data.simulation);
         if (tool === 'multilang-generator') setMultilangResult(data.translation);
       } else {
-        alert(data.error || 'AI generation failed');
+        setAiError(data.error || 'AI generation failed. Please try again.');
       }
     } catch (err) {
       console.error('AI tool request error:', err);
-      alert('Network error connecting to Gemini AI service.');
+      setAiError('Network error connecting to AI service.');
     } finally {
       setAiLoading(false);
     }
@@ -76,7 +81,21 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
   // 10-Step Application Form State
   const [step, setStep] = useState<number>(1);
   const [submitting, setSubmitting] = useState(false);
-  const [successResult, setSuccessResult] = useState<{ uniqueCode: string; clientName: string; email: string } | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [resendingDmEmail, setResendingDmEmail] = useState(false);
+  const [resendDmStatus, setResendDmStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [successResult, setSuccessResult] = useState<{
+    uniqueCode: string;
+    clientName: string;
+    email: string;
+    validUntil?: string;
+    deduplicated?: boolean;
+    emailSent?: boolean;
+    realEmailDelivered?: boolean;
+    deliveryMode?: string;
+    previewUrl?: string;
+    emailError?: string;
+  } | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
   const [formData, setFormData] = useState({
@@ -154,52 +173,162 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
     });
   };
 
+  const validateStep = (targetStep: number): string | null => {
+    if (targetStep === 1) {
+      if (!formData.clientName.trim()) return 'Please enter your Full Name.';
+      const cleanEmail = formData.email.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return 'Please enter a valid Gmail / Email address so we can send your confirmation email.';
+      }
+      if (!formData.phone.trim()) return 'Please enter your Phone / WhatsApp number.';
+      if (!formData.company.trim()) return 'Please enter your Company / Brand Name.';
+      if (!formData.designation.trim()) return 'Please enter your Designation.';
+    }
+    if (targetStep === 2) {
+      if (!formData.businessType.trim()) return 'Please enter your Business Type / Sector.';
+      if (!formData.businessStage.trim()) return 'Please enter your Business Stage.';
+      if (!formData.coreOfferings.trim()) return 'Please describe your Core Offerings & Products.';
+    }
+    if (targetStep === 10) {
+      const requiredKeys = [
+        'permManageAccounts',
+        'permPublishContent',
+        'permUseAssets',
+        'permBudgetApproval',
+        'agreeServiceCharges',
+        'agreePaymentTerms',
+        'agreeOwnershipTerms',
+        'agreePrivacyConsent',
+      ];
+      const missing = requiredKeys.some((k) => !(formData as any)[k]);
+      if (missing) {
+        return 'Please accept all permissions and DPDP Act compliance checkboxes before submitting.';
+      }
+    }
+    return null;
+  };
+
+  const handleNextStep = () => {
+    const err = validateStep(step);
+    if (err) {
+      setFormError(err);
+      return;
+    }
+    setFormError(null);
+    setStep((s) => Math.min(10, s + 1));
+  };
+
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+
+    const err1 = validateStep(1) || validateStep(2) || validateStep(10);
+    if (err1) {
+      setFormError(err1);
+      return;
+    }
+
     setSubmitting(true);
+    setFormError(null);
+    setResendDmStatus(null);
 
     try {
-      const uniqueCode = 'SCD-DM-' + Math.floor(100000 + Math.random() * 900000);
-      const payload: ServiceRegistration = {
-        id: 'REG-DM-' + Math.floor(1000 + Math.random() * 9000),
-        uniqueKey: uniqueCode,
-        serviceId: 'digital-marketing',
-        selectedServiceTitle: 'S-CODERS Digital Marketing & AI Growth Strategy',
-        clientProfile: {
-          name: formData.clientName || 'Digital Marketing Partner',
-          email: formData.email || 'partner@scoders.dev',
-          phone: formData.phone || formData.whatsappContact || '+91 9876543210',
-          company: formData.company || formData.brandName || 'S-CODERS Client'
-        },
-        projectRequirements: `Digital Marketing Strategy: ${formData.primaryObjective} | Budget: ₹${formData.monthlyBudget}/mo`,
-        budget: `₹${formData.monthlyBudget}/mo`,
-        timeline: formData.campaignDuration,
-        projectStatus: 'In Progress',
-        registrationDate: new Date().toISOString(),
-        projectSubmissionDate: new Date(Date.now() + 30 * 86400000).toISOString(),
-        sourceCodeFileId: null,
-        pdfFileId: null,
-        chatId: `chat-dm-${uniqueCode}`,
-        feedbackId: null,
-        invoiceId: null
-      };
+      const cleanName = formData.clientName.trim();
+      const cleanEmail = formData.email.trim().toLowerCase();
+      const cleanPhone = (formData.phone || formData.whatsappContact || '').trim();
+      const cleanCompany = (formData.company || formData.brandName || 'S-CODERS Client').trim();
+      const requirementsSummary = `Digital Marketing Strategy: ${formData.primaryObjective} | Offerings: ${formData.coreOfferings} | Budget: ₹${formData.monthlyBudget}/mo`;
 
-      const existing = DatabaseEngine.getServiceRegistrations() || [];
-      DatabaseEngine.saveServiceRegistrations([payload, ...existing]);
-
-      await fetch('/api/services/register', {
+      const regRes = await fetch('/api/registrations/register-and-notify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      }).catch(() => {});
+        body: JSON.stringify({
+          section: 'service',
+          itemId: 'digital-marketing',
+          itemTitle: 'S-CODERS Digital Marketing & AI Growth Strategy',
+          clientName: cleanName,
+          clientEmail: cleanEmail,
+          clientPhone: cleanPhone,
+          clientOrg: cleanCompany,
+          clientRole: formData.designation.trim() || 'Marketing Partner',
+          metadata: {
+            requirements: requirementsSummary,
+            notes: requirementsSummary,
+            budget: `₹${formData.monthlyBudget}/mo`,
+            timeline: formData.campaignDuration,
+            digitalMarketingForm: formData,
+          },
+          actionUrl: buildPublicShareUrl('/?view=digital-marketing'),
+        }),
+      });
+
+      const regData = await regRes.json().catch(() => ({}));
+      if (!regRes.ok || !regData?.success || !regData?.uid) {
+        setFormError(
+          regData?.error || 'Could not submit your digital marketing registration. Please check your email address and try again.'
+        );
+        return;
+      }
+
+      const uniqueCode = String(regData.uid).trim().toUpperCase();
+      DatabaseEngine.hydrateVerifiedRecord(regData.record, regData.hydrated);
+
+      // Sync scoders_registered_services map
+      try {
+        const savedMapRaw = localStorage.getItem('scoders_registered_services');
+        const savedMap = savedMapRaw ? JSON.parse(savedMapRaw) : {};
+        savedMap['digital-marketing'] = {
+          key: uniqueCode,
+          name: cleanName,
+          email: cleanEmail,
+          phone: cleanPhone,
+          role: formData.designation.trim() || cleanCompany,
+          requirements: requirementsSummary,
+          notes: requirementsSummary,
+          budget: `₹${formData.monthlyBudget}/mo`,
+          timeline: formData.campaignDuration,
+          chatId: regData.record?.chatId || regData.hydrated?.serviceRegistration?.chatId || `chat-svc-${uniqueCode}`,
+          timestamp: new Date().toLocaleString(),
+        };
+        localStorage.setItem('scoders_registered_services', JSON.stringify(savedMap));
+      } catch {}
+
+      // Sync client display profile cleanly if not signed in
+      try {
+        const existingUserRaw = localStorage.getItem('scoders_user');
+        const existingUser = existingUserRaw ? JSON.parse(existingUserRaw) : null;
+        if (!existingUser || existingUser.email?.toLowerCase() !== cleanEmail) {
+          const syncedUser: AppUser = {
+            uid: regData.clientAccount?.uid || `client-${Date.now()}`,
+            name: regData.clientAccount?.name || cleanName,
+            email: cleanEmail,
+            role: 'client',
+            company: regData.clientAccount?.company || cleanCompany,
+            phone: cleanPhone || regData.clientAccount?.phone || 'Not Specified',
+            createdAt: regData.clientAccount?.createdAt || new Date().toISOString(),
+          };
+          localStorage.setItem('scoders_user', JSON.stringify(syncedUser));
+        }
+      } catch {}
+
+      window.dispatchEvent(new Event('scoders_auth_change'));
+      window.dispatchEvent(new Event('scoders_sessions_change'));
 
       setSuccessResult({
         uniqueCode,
-        clientName: formData.clientName || 'Partner',
-        email: formData.email || 'partner@scoders.dev'
+        clientName: cleanName,
+        email: cleanEmail,
+        validUntil: regData.validUntil || regData.record?.validUntil,
+        deduplicated: Boolean(regData.deduplicated),
+        emailSent: Boolean(regData.emailSent),
+        realEmailDelivered: Boolean(regData.realEmailDelivered),
+        deliveryMode: regData.deliveryMode,
+        previewUrl: regData.previewUrl,
+        emailError: regData.emailError,
       });
-    } catch (err) {
+    } catch (err: any) {
       console.error('Digital marketing submission error:', err);
+      setFormError(err?.message || 'Unable to connect to registration server. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -536,7 +665,7 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
               ].map(t => (
                 <button
                   key={t.id}
-                  onClick={() => setActiveAiTool(t.id as any)}
+                  onClick={() => { setActiveAiTool(t.id as any); setAiError(null); }}
                   className={`px-4 py-2 rounded-xl font-mono text-xs uppercase tracking-wider transition-all cursor-pointer ${
                     activeAiTool === t.id
                       ? 'bg-brand-teal text-brand-dark font-bold'
@@ -547,6 +676,13 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
                 </button>
               ))}
             </div>
+
+            {aiError && (
+              <div className="mb-4 p-3.5 bg-red-500/10 border border-red-500/30 rounded-xl text-xs font-mono text-red-300 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
+                <span>{aiError}</span>
+              </div>
+            )}
 
             <div className="space-y-6">
               {activeAiTool === 'advisor' && (
@@ -900,8 +1036,123 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
                 </div>
                 <h2 className="text-3xl font-display font-bold text-white">Application Successfully Submitted!</h2>
                 <p className="text-gray-300 text-sm max-w-lg mx-auto">
-                  Thank you, <span className="text-brand-teal font-bold">{successResult.clientName}</span>. Your digital marketing strategy application has been permanently registered in the S-CODERS database. An automated confirmation email has been dispatched to <span className="text-brand-teal font-bold">{successResult.email}</span>.
+                  Thank you, <span className="text-brand-teal font-bold">{successResult.clientName}</span>. Your digital marketing strategy application has been permanently registered in the S-CODERS database for <span className="text-brand-teal font-bold">{successResult.email}</span>.
                 </p>
+
+                {/* Honest Email Delivery Status & Resend Panel */}
+                <div
+                  className={`p-4 rounded-2xl max-w-xl mx-auto text-left flex items-start gap-3 border ${
+                    successResult.realEmailDelivered
+                      ? 'bg-emerald-500/10 border-emerald-500/30'
+                      : successResult.deliveryMode === 'failed'
+                      ? 'bg-red-500/10 border-red-500/30'
+                      : 'bg-blue-500/10 border-blue-500/30'
+                  }`}
+                >
+                  <Mail
+                    className={`w-5 h-5 shrink-0 mt-0.5 ${
+                      successResult.realEmailDelivered
+                        ? 'text-emerald-400'
+                        : successResult.deliveryMode === 'failed'
+                        ? 'text-red-400'
+                        : 'text-blue-400'
+                    }`}
+                  />
+                  <div className="text-xs space-y-1.5 flex-1">
+                    <p
+                      className={`font-semibold ${
+                        successResult.realEmailDelivered
+                          ? 'text-emerald-200'
+                          : successResult.deliveryMode === 'failed'
+                          ? 'text-red-200'
+                          : 'text-blue-200'
+                      }`}
+                    >
+                      {successResult.realEmailDelivered
+                        ? `✓ Delivered Directly to ${successResult.email} via scoders82@gmail.com`
+                        : successResult.deliveryMode === 'queued'
+                        ? `Dispatching Confirmation Email to ${successResult.email}...`
+                        : successResult.deliveryMode === 'ethereal' || successResult.deliveryMode === 'simulated'
+                        ? 'Email Prepared in SMTP Sandbox Mode (scoders82@gmail.com)'
+                        : successResult.deliveryMode === 'failed'
+                        ? 'Email Delivery Pending — Registration Saved Safely'
+                        : successResult.deduplicated && successResult.emailSent === false
+                        ? 'Existing Active Registration Matched — Click Resend Below to Email Inbox'
+                        : 'Confirmation Emailed from scoders82@gmail.com'}
+                    </p>
+                    {successResult.emailError && (
+                      <p className="text-[11px] text-red-300">{successResult.emailError}</p>
+                    )}
+                    {successResult.deliveryMode === 'ethereal' && successResult.previewUrl && (
+                      <a
+                        href={successResult.previewUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-mono text-brand-teal hover:text-white underline"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Open Test Email Preview</span>
+                      </a>
+                    )}
+                    <div className="pt-1 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={resendingDmEmail}
+                        onClick={async () => {
+                          if (!successResult.uniqueCode || resendingDmEmail) return;
+                          setResendingDmEmail(true);
+                          setResendDmStatus(null);
+                          try {
+                            const r = await fetch('/api/registrations/resend-email', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({
+                                uid: successResult.uniqueCode,
+                                email: successResult.email,
+                              }),
+                            });
+                            const d = await r.json().catch(() => ({}));
+                            if (!r.ok || !d?.success) {
+                              setResendDmStatus({ ok: false, msg: d?.error || 'Could not resend confirmation email.' });
+                            } else {
+                              setResendDmStatus({
+                                ok: true,
+                                msg: d.realEmailDelivered
+                                  ? `Delivered to ${d.to || successResult.email} inbox!`
+                                  : 'Confirmation re-dispatched via scoders82@gmail.com.',
+                              });
+                              setSuccessResult((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      emailSent: Boolean(d.emailSent),
+                                      realEmailDelivered: Boolean(d.realEmailDelivered),
+                                      deliveryMode: d.deliveryMode,
+                                      previewUrl: d.previewUrl || prev.previewUrl,
+                                      emailError: d.error,
+                                    }
+                                  : prev
+                              );
+                            }
+                          } catch {
+                            setResendDmStatus({ ok: false, msg: 'Network error while resending confirmation email.' });
+                          } finally {
+                            setResendingDmEmail(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-mono font-bold text-white disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${resendingDmEmail ? 'animate-spin' : ''}`} />
+                        <span>{resendingDmEmail ? 'Sending Email...' : 'Resend Confirmation Email to Inbox'}</span>
+                      </button>
+                      {resendDmStatus && (
+                        <span className={`text-[11px] font-mono ${resendDmStatus.ok ? 'text-emerald-300' : 'text-red-300'}`}>
+                          {resendDmStatus.msg}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
 
                 <div className="p-6 bg-brand-dark/90 border border-brand-teal/30 rounded-2xl max-w-md mx-auto space-y-3">
                   <p className="text-[10px] font-mono text-gray-400 uppercase tracking-widest">Your Unique Digital Marketing Registration Code</p>
@@ -931,6 +1182,8 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
                   <button
                     onClick={() => {
                       setSuccessResult(null);
+                      setFormError(null);
+                      setResendDmStatus(null);
                       setStep(1);
                     }}
                     className="px-6 py-2.5 bg-brand-card border border-white/10 rounded-xl text-xs font-mono text-gray-300 hover:text-white cursor-pointer"
@@ -1448,12 +1701,19 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
                   </div>
                 )}
 
+                {formError && (
+                  <div className="p-3.5 bg-red-500/10 border border-red-500/30 rounded-xl text-xs font-mono text-red-300 flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
+                    <span>{formError}</span>
+                  </div>
+                )}
+
                 {/* Navigation Buttons */}
                 <div className="flex justify-between items-center pt-4 border-t border-white/10">
                   {step > 1 ? (
                     <button
                       type="button"
-                      onClick={() => setStep(step - 1)}
+                      onClick={() => { setFormError(null); setStep(step - 1); }}
                       className="px-6 py-2.5 bg-white/5 border border-white/10 rounded-xl text-xs font-mono text-gray-300 hover:text-white cursor-pointer"
                     >
                       Previous Step
@@ -1463,7 +1723,7 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
                   {step < 10 ? (
                     <button
                       type="button"
-                      onClick={() => setStep(step + 1)}
+                      onClick={handleNextStep}
                       className="px-8 py-3 bg-brand-teal text-brand-dark font-bold rounded-xl text-xs font-mono uppercase tracking-wider cursor-pointer shadow-lg hover:bg-white transition-all"
                     >
                       Next Step
@@ -1472,9 +1732,9 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="px-8 py-3 bg-gradient-to-r from-brand-teal to-blue-500 text-brand-dark font-black rounded-xl text-xs font-mono uppercase tracking-wider cursor-pointer shadow-xl hover:opacity-90 transition-all flex items-center gap-2"
+                      className="px-8 py-3 bg-gradient-to-r from-brand-teal to-blue-500 text-brand-dark font-black rounded-xl text-xs font-mono uppercase tracking-wider cursor-pointer shadow-xl hover:opacity-90 transition-all flex items-center gap-2 disabled:opacity-50"
                     >
-                      {submitting ? 'Processing Application...' : 'SUBMIT APPLICATION'}
+                      {submitting ? 'Generating UID & Sending Email...' : 'SUBMIT APPLICATION'}
                     </button>
                   )}
                 </div>

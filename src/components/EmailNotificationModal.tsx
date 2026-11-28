@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   CheckCircle2, Copy, Check, ExternalLink, X, ShieldCheck, 
@@ -37,6 +37,11 @@ export default function EmailNotificationModal({ data, isOpen, onClose }: EmailN
   const [hasJoinedWhatsApp, setHasJoinedWhatsApp] = useState(false);
   const [resendingEmail, setResendingEmail] = useState(false);
   const [resendFeedback, setResendFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  useEffect(() => {
+    setCopied(false);
+    setResendFeedback(null);
+  }, [data?.uniqueKey, isOpen]);
 
   const handleCopyKey = () => {
     if (!data?.uniqueKey) return;

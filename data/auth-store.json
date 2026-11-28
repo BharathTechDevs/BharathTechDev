@@ -1,6 +1,23 @@
 {
   "accounts": [
     {
+      "uid": "client-mx0pb51x-97f8af",
+      "name": "Free Pass Check",
+      "email": "scoders82@gmail.com",
+      "phone": "+91 8310463417",
+      "company": "S-CODERS QA",
+      "role": "client",
+      "clientRole": "Developer",
+      "hasPassword": false,
+      "linkedRegistrationUids": [
+        "SC-EVT-FED2DB19",
+        "SCD-DM-QA9999",
+        "BTD-SERV-MOBI-5A8D-121A"
+      ],
+      "createdAt": "2026-11-28T17:45:37.365Z",
+      "updatedAt": "2026-11-28T17:56:35.473Z"
+    },
+    {
       "uid": "client-mwyyqr40-2fa139",
       "name": "Test E2E Client Updated",
       "email": "verify.e2e.client3@gmail.com",
@@ -50,6 +67,14 @@
     }
   ],
   "sessions": [
+    {
+      "tokenHash": "6d0b0246f8e65404d452981ef5cd26c11bb055d47b50ed1776704abf83d7c49a",
+      "uid": "client-mx0pb51x-97f8af",
+      "email": "scoders82@gmail.com",
+      "role": "client",
+      "expiresAtMs": 1797098195452,
+      "createdAt": "2026-11-28T17:56:35.452Z"
+    },
     {
       "tokenHash": "7e8a94e21b2d2ae31c41882a0bed4fe753452aa8852ff5f3bdeb0b26482df352",
       "uid": "client-mwyyqr40-2fa139",

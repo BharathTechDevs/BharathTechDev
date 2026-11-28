@@ -36,14 +36,14 @@ export const DEFAULT_EVENT_WINDOWS: Record<
   'evt-ai-hackathon-2026': { start: '2026-11-01', end: '2027-12-31', registrationStatus: 'auto' },
   'evt-founder-meetup-14': { start: '2026-11-01', end: '2027-12-31', registrationStatus: 'auto' },
   'evt-dev-llm-masterclass': {
-    start: '2026-01-01',
-    end: '2027-12-31',
-    registrationStatus: 'open',
+    start: '2026-08-15',
+    end: '2026-09-24',
+    registrationStatus: 'closed',
   },
   'evt-tech-awards-2026': {
     start: '2026-11-01',
-    end: '2027-01-30',
-    registrationStatus: 'closed',
+    end: '2027-12-31',
+    registrationStatus: 'open',
   },
 };
 

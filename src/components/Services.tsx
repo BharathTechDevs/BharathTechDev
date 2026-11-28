@@ -1417,7 +1417,15 @@ export default function Services({ onPayDeposit, onSelectService }: ServicesProp
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => setRegisteringService(null)}
+              onClick={() => {
+                if (!serviceSubmitting) {
+                  setRegisteringService(null);
+                  setRegSuccessKey(null);
+                  setRegSuccessMeta(null);
+                  setResendSvcStatus(null);
+                  setKeyError(null);
+                }
+              }}
               className="absolute inset-0 bg-brand-dark/85 backdrop-blur-md"
             />
 
@@ -1444,13 +1452,17 @@ export default function Services({ onPayDeposit, onSelectService }: ServicesProp
                 </div>
                 <button
                   type="button"
+                  disabled={serviceSubmitting}
                   onClick={() => {
+                    if (serviceSubmitting) return;
                     setRegisteringService(null);
                     setRegSuccessKey(null);
+                    setRegSuccessMeta(null);
+                    setResendSvcStatus(null);
                     setKeyError(null);
                     setInputtedKey('');
                   }}
-                  className="p-2 hover:bg-white/5 rounded-full text-gray-400 hover:text-white transition-colors cursor-pointer shrink-0 relative z-20"
+                  className="p-2 hover:bg-white/5 rounded-full text-gray-400 hover:text-white transition-colors cursor-pointer shrink-0 relative z-20 disabled:opacity-40"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -1501,6 +1513,8 @@ export default function Services({ onPayDeposit, onSelectService }: ServicesProp
                             ? '✓ Active Registration Restored — Email Already Sent via scoders82@gmail.com'
                             : regSuccessMeta?.realEmailDelivered
                             ? '✓ Sent Directly to Your Email Inbox via scoders82@gmail.com'
+                            : regSuccessMeta?.deliveryMode === 'queued'
+                            ? 'Dispatching Confirmation Email from scoders82@gmail.com...'
                             : regSuccessMeta?.deliveryMode === 'ethereal' || regSuccessMeta?.deliveryMode === 'simulated'
                             ? 'Email Prepared in SMTP Sandbox Mode (scoders82@gmail.com)'
                             : regSuccessMeta?.deliveryMode === 'failed'
@@ -1571,6 +1585,8 @@ export default function Services({ onPayDeposit, onSelectService }: ServicesProp
                                             emailSent: Boolean(d.emailSent),
                                             realEmailDelivered: Boolean(d.realEmailDelivered),
                                             deliveryMode: d.deliveryMode,
+                                            emailError: d.error,
+                                            previewUrl: d.previewUrl || prev.previewUrl,
                                           }
                                         : prev
                                     );

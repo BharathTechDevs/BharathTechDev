@@ -1,6 +1,30 @@
 {
   "db_service_registrations": [
     {
+      "id": "REG-SVC-37364",
+      "clientProfile": {
+        "name": "Diagnostic Test",
+        "email": "scoders82@gmail.com",
+        "phone": "8310463417",
+        "company": "Developer"
+      },
+      "serviceId": "mobile",
+      "selectedServiceTitle": "Mobile Application Development",
+      "uniqueKey": "BTD-SERV-MOBI-5A8D-121A",
+      "projectRequirements": "Diagnostic latency test",
+      "notes": "Diagnostic latency test",
+      "budget": "50k",
+      "timeline": "1 week",
+      "projectStatus": "Pending",
+      "registrationDate": "2026-11-28",
+      "projectSubmissionDate": "2026-12-28",
+      "sourceCodeFileId": "FIL-SRC-7364",
+      "pdfFileId": "FIL-PDF-7364",
+      "chatId": "chat-svc-BTD-SERV-MOBI-5A8D-121A",
+      "feedbackId": null,
+      "invoiceId": "INV-2026-364"
+    },
+    {
       "id": "REG-SVC-49984",
       "clientProfile": {
         "name": "Test E2E Client Updated",
@@ -277,6 +301,26 @@
     }
   ],
   "db_chats": [
+    {
+      "id": "chat-svc-BTD-SERV-MOBI-5A8D-121A",
+      "clientName": "Diagnostic Test",
+      "clientEmail": "scoders82@gmail.com",
+      "registrationId": "REG-SVC-37364",
+      "reference": "Mobile Application Development",
+      "serviceId": "mobile",
+      "uniqueAccessKey": "BTD-SERV-MOBI-5A8D-121A",
+      "messages": [
+        {
+          "id": "msg-init-1795887937364",
+          "sender": "team",
+          "senderName": "S-CODERS Lead Team",
+          "senderRole": "S-CODERS Founder & CEO",
+          "content": "Welcome Diagnostic Test to S-CODERS! Your dedicated engineering workspace for 'Mobile Application Development' is active.",
+          "timestamp": "2026-11-28T17:45:37.364Z"
+        }
+      ],
+      "lastUpdated": "2026-11-28T17:45:37.364Z"
+    },
     {
       "id": "chat-wksp-BTD-WKSP-W-1-12D6-D403",
       "clientName": "Test E2E Client Updated",
@@ -797,6 +841,19 @@
       "budget": "₹2,50,000",
       "timeline": "4 Weeks",
       "timestamp": "2026-07-10"
+    },
+    "mobile": {
+      "key": "BTD-SERV-MOBI-5A8D-121A",
+      "name": "Diagnostic Test",
+      "email": "scoders82@gmail.com",
+      "phone": "8310463417",
+      "role": "Developer",
+      "requirements": "Diagnostic latency test",
+      "notes": "Diagnostic latency test",
+      "budget": "50k",
+      "timeline": "1 week",
+      "chatId": "chat-svc-BTD-SERV-MOBI-5A8D-121A",
+      "timestamp": "2026-11-28T17:45:37.364Z"
     }
   },
   "scoders_registered_workshops": {
@@ -868,6 +925,36 @@
     }
   ],
   "db_registration_uids": [
+    {
+      "uid": "BTD-SERV-MOBI-5A8D-121A",
+      "section": "service",
+      "itemId": "mobile",
+      "itemTitle": "Mobile Application Development",
+      "clientName": "Diagnostic Test",
+      "clientEmail": "scoders82@gmail.com",
+      "clientPhone": "8310463417",
+      "clientRole": "Developer",
+      "amount": 0,
+      "currency": "INR",
+      "paymentStatus": "NOT_REQUIRED",
+      "dedupeKey": "service:reg:scoders82@gmail.com:mobile",
+      "chatId": "chat-svc-BTD-SERV-MOBI-5A8D-121A",
+      "metadata": {
+        "requirements": "Diagnostic latency test",
+        "budget": "50k",
+        "timeline": "1 week"
+      },
+      "issuedAt": "2026-11-28T17:45:34.048Z",
+      "validFrom": "2026-11-28T17:45:34.048Z",
+      "validUntil": "2027-05-27T17:45:34.048Z",
+      "status": "ACTIVE",
+      "confirmationEmailSent": true,
+      "confirmationEmailSentAt": "2026-11-28T17:45:37.363Z",
+      "realEmailDelivered": true,
+      "deliveryMode": "smtp",
+      "emailFrom": "scoders82@gmail.com",
+      "emailMessageId": "<0865e44d-e5bb-3479-b651-78164ecb1268@gmail.com>"
+    },
     {
       "uid": "BTD-WKSP-W-1-12D6-D403",
       "section": "workshop",
@@ -1010,6 +1097,23 @@
     }
   ],
   "db_email_logs": [
+    {
+      "id": "EML-1795887937365-DB6E95",
+      "section": "service",
+      "to": "scoders82@gmail.com",
+      "from": "scoders82@gmail.com",
+      "subject": "✅ Service Registered - Your Unique S-CODERS Code (BTD-SERV-MOBI-5A8D-121A)",
+      "uid": "BTD-SERV-MOBI-5A8D-121A",
+      "dedupeKey": "service:reg:scoders82@gmail.com:mobile",
+      "itemTitle": "Mobile Application Development",
+      "status": "SENT",
+      "messageId": "<0865e44d-e5bb-3479-b651-78164ecb1268@gmail.com>",
+      "simulated": false,
+      "realEmailDelivered": true,
+      "deliveryMode": "smtp",
+      "detailsSummary": "Service: Mobile Application Development | Safe-keeping & recovery notice included",
+      "timestamp": "2026-11-28T17:45:37.365Z"
+    },
     {
       "id": "EML-1795782872184-34A8A0",
       "section": "service",
