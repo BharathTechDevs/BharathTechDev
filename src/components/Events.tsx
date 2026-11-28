@@ -23,8 +23,10 @@ import {
   syncServerClock,
   getTodayIsoDateIst,
   normalizeIsoDateOnly,
+  addDaysToIsoDate,
   getAuthoritativeNowMs,
   RegistrationWindowEvaluation,
+  RegistrationControlStatus,
 } from '../utils/registrationWindow';
 import { 
   openUpiApp, 
@@ -161,6 +163,7 @@ export default function Events() {
   const [editingDatesEvent, setEditingDatesEvent] = useState<SCODERSEvent | null>(null);
   const [editRegStart, setEditRegStart] = useState('');
   const [editRegEnd, setEditRegEnd] = useState('');
+  const [editRegStatus, setEditRegStatus] = useState<RegistrationControlStatus>('auto');
   const [editDateError, setEditDateError] = useState<string | null>(null);
 
   // Photo upload state for selected event (supports up to 6 pictures)
@@ -459,6 +462,7 @@ export default function Events() {
       startDate: evt.registrationStartDate,
       endDate: evt.registrationEndDate,
       statusOverride: evt.status,
+      registrationStatus: evt.registrationStatus,
       nowMs: windowTickNowMs,
     });
     if (!localEval.allowed) {
@@ -473,6 +477,7 @@ export default function Events() {
       startDate: evt.registrationStartDate,
       endDate: evt.registrationEndDate,
       statusOverride: evt.status,
+      registrationStatus: evt.registrationStatus,
     });
     setWindowTickNowMs(getAuthoritativeNowMs());
     if (!serverEval.allowed) {
@@ -522,6 +527,7 @@ export default function Events() {
         startDate: selectedEvent.registrationStartDate,
         endDate: selectedEvent.registrationEndDate,
         statusOverride: selectedEvent.status,
+        registrationStatus: selectedEvent.registrationStatus,
       });
       setWindowTickNowMs(getAuthoritativeNowMs());
       if (!serverWin.allowed) {
@@ -564,6 +570,7 @@ export default function Events() {
               registrationStartDate: selectedEvent.registrationStartDate,
               registrationEndDate: selectedEvent.registrationEndDate,
               status: selectedEvent.status,
+              registrationStatus: selectedEvent.registrationStatus,
             },
             actionUrl: buildPublicShareUrl('/?view=events'),
           }),
@@ -674,6 +681,8 @@ export default function Events() {
               email: regEmail.trim(),
               registrationStartDate: selectedEvent.registrationStartDate,
               registrationEndDate: selectedEvent.registrationEndDate,
+              status: selectedEvent.status,
+              registrationStatus: selectedEvent.registrationStatus,
             }
           })
         });
@@ -790,6 +799,7 @@ export default function Events() {
             registrationStartDate: eventRef?.registrationStartDate,
             registrationEndDate: eventRef?.registrationEndDate,
             status: eventRef?.status,
+            registrationStatus: eventRef?.registrationStatus,
           },
           actionUrl: buildPublicShareUrl('/?view=events'),
         }),
@@ -901,6 +911,7 @@ export default function Events() {
       startDate: selectedEvent.registrationStartDate,
       endDate: selectedEvent.registrationEndDate,
       statusOverride: selectedEvent.status,
+      registrationStatus: selectedEvent.registrationStatus,
     });
     setWindowTickNowMs(getAuthoritativeNowMs());
     if (!serverWin.allowed) {
@@ -1107,8 +1118,11 @@ export default function Events() {
             ...evt,
             registrationStartDate: normStart || undefined,
             registrationEndDate: normEnd || undefined,
+            registrationStatus: editRegStatus,
             status:
-              normEnd && normalizeIsoDateOnly(getTodayIsoDateIst()) <= normEnd
+              editRegStatus === 'closed'
+                ? ('completed' as const)
+                : editRegStatus === 'open' || (normEnd && normalizeIsoDateOnly(getTodayIsoDateIst()) <= normEnd)
                 ? ('upcoming' as const)
                 : evt.status,
           }
@@ -1427,6 +1441,7 @@ export default function Events() {
               startDate: evt.registrationStartDate,
               endDate: evt.registrationEndDate,
               statusOverride: evt.status,
+              registrationStatus: evt.registrationStatus,
               nowMs: windowTickNowMs,
             });
             return (
@@ -1481,19 +1496,20 @@ export default function Events() {
                         setEditingDatesEvent(evt);
                         setEditRegStart(normalizeIsoDateOnly(evt.registrationStartDate) || getTodayIsoDateIst());
                         setEditRegEnd(normalizeIsoDateOnly(evt.registrationEndDate) || '');
+                        setEditRegStatus(evt.registrationStatus || 'auto');
                         setEditDateError(null);
                       }}
                       className="absolute top-4 right-4 px-2.5 py-1 rounded-lg bg-black/75 hover:bg-brand-teal text-gray-200 hover:text-brand-dark border border-white/20 text-[10px] font-mono font-bold flex items-center gap-1 cursor-pointer transition-all"
-                      title="Edit Registration Start & Closing Dates"
+                      title="Edit Registration Dates & Open/Close Control"
                     >
                       <Edit2 className="w-3 h-3" />
-                      <span>Edit Reg Dates</span>
+                      <span>Edit Reg Window</span>
                     </button>
                   )}
 
                   {/* Price Tag */}
                   <div className="absolute bottom-4 right-4 px-3.5 py-1.5 rounded-xl bg-brand-dark/90 border border-brand-teal/40 text-brand-teal font-mono font-bold text-sm shadow-lg">
-                    {evt.ticketPrice === 0 ? 'FREE ENTRY' : `₹${evt.ticketPrice}`}
+                    {evt.ticketPrice === 0 ? 'FREE PASS' : `₹${evt.ticketPrice}`}
                   </div>
                 </div>
 
@@ -1696,6 +1712,7 @@ export default function Events() {
                       startDate: selectedEvent.registrationStartDate,
                       endDate: selectedEvent.registrationEndDate,
                       statusOverride: selectedEvent.status,
+                      registrationStatus: selectedEvent.registrationStatus,
                       nowMs: windowTickNowMs,
                     });
                     return (
@@ -1739,12 +1756,13 @@ export default function Events() {
                               setEditingDatesEvent(selectedEvent);
                               setEditRegStart(normalizeIsoDateOnly(selectedEvent.registrationStartDate) || getTodayIsoDateIst());
                               setEditRegEnd(normalizeIsoDateOnly(selectedEvent.registrationEndDate) || '');
+                              setEditRegStatus(selectedEvent.registrationStatus || 'auto');
                               setEditDateError(null);
                             }}
                             className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-brand-teal hover:text-brand-dark text-white font-mono text-[11px] font-bold flex items-center gap-1.5 shrink-0 cursor-pointer transition-all"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
-                            <span>Edit Dates</span>
+                            <span>Control Reg Window</span>
                           </button>
                         )}
                       </div>
@@ -2683,6 +2701,20 @@ export default function Events() {
 
               <form onSubmit={handleSaveEditedEventDates} className="space-y-3 font-mono text-xs">
                 <div>
+                  <label className="block text-white font-bold mb-1 uppercase text-[10px] tracking-wider">
+                    Registration Control Mode
+                  </label>
+                  <select
+                    value={editRegStatus}
+                    onChange={e => setEditRegStatus(e.target.value as RegistrationControlStatus)}
+                    className="w-full p-2.5 bg-black/60 border border-white/15 rounded-xl text-white focus:border-brand-teal focus:outline-none"
+                  >
+                    <option value="auto">Schedule Dates (Auto Open / Auto Close)</option>
+                    <option value="open">Force Registration OPEN</option>
+                    <option value="closed">Close Registration Immediately</option>
+                  </select>
+                </div>
+                <div>
                   <label className="block text-brand-teal font-bold mb-1 uppercase text-[10px] tracking-wider">
                     Registration Start Date *
                   </label>
@@ -2698,9 +2730,23 @@ export default function Events() {
                   />
                 </div>
                 <div>
-                  <label className="block text-amber-300 font-bold mb-1 uppercase text-[10px] tracking-wider">
-                    Registration Closing Date *
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-amber-300 font-bold uppercase text-[10px] tracking-wider">
+                      Registration Closing Date *
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const base = editRegEnd && editRegEnd > getTodayIsoDateIst() ? editRegEnd : getTodayIsoDateIst();
+                        setEditRegEnd(addDaysToIsoDate(base, 30));
+                        setEditRegStatus('auto');
+                        setEditDateError(null);
+                      }}
+                      className="text-[10px] text-emerald-300 hover:underline font-bold cursor-pointer"
+                    >
+                      + Extend 30 Days
+                    </button>
+                  </div>
                   <input
                     type="date"
                     required
@@ -2728,7 +2774,7 @@ export default function Events() {
                     type="submit"
                     className="flex-1 py-2.5 bg-brand-teal hover:bg-white text-brand-dark rounded-xl font-bold uppercase cursor-pointer"
                   >
-                    Save Dates
+                    Save Control
                   </button>
                 </div>
               </form>
@@ -3123,6 +3169,7 @@ export default function Events() {
                       startDate: selectedEvent.registrationStartDate,
                       endDate: selectedEvent.registrationEndDate,
                       statusOverride: selectedEvent.status,
+                      registrationStatus: selectedEvent.registrationStatus,
                       nowMs: getAuthoritativeNowMs(),
                     })
                   : null);

@@ -86,10 +86,11 @@ const DEFAULT_SCODERS_EVENTS: SCODERSEvent[] = [
     description: 'A hands-on technical masterclass focused on enterprise RAG architecture, function calling APIs, and automated agent orchestrators using React, Node.js, and Google Gemini SDKs.',
     category: 'developer',
     ticketPrice: 199,
-    status: 'upcoming',
+    status: 'completed',
+    registrationStatus: 'closed',
     featured: false,
-    registrationStartDate: '2026-11-01',
-    registrationEndDate: '2026-12-31',
+    registrationStartDate: '2026-08-15',
+    registrationEndDate: '2026-09-24',
     eventPhotos: [
       {
         id: 'pd-1',
@@ -103,17 +104,18 @@ const DEFAULT_SCODERS_EVENTS: SCODERSEvent[] = [
     id: 'evt-tech-awards-2026',
     name: 'S-CODERS Annual Tech Summit & Community Awards',
     bannerImage: 'https://images.unsplash.com/photo-1505373877841-8d25f7d46678?auto=format&fit=crop&q=80&w=1200&h=600',
-    date: 'July 15, 2026',
-    day: 'Wednesday',
+    date: 'January 30, 2027',
+    day: 'Saturday',
     time: '10:00 AM - 05:00 PM IST',
     location: 'Jnana Jyothi Auditorium, Central Bengaluru',
     description: 'Our annual grand gathering celebrating developer innovation across India, presenting startup excellence awards, and launching new open-source automation toolkits.',
     category: 'community',
     ticketPrice: 0,
-    status: 'completed',
-    featured: false,
-    registrationStartDate: '2026-06-15',
-    registrationEndDate: '2026-07-14',
+    status: 'upcoming',
+    registrationStatus: 'auto',
+    featured: true,
+    registrationStartDate: '2026-11-01',
+    registrationEndDate: '2027-01-30',
     eventPhotos: [
       {
         id: 'pa-1',
@@ -147,14 +149,50 @@ export function getDynamicEvents(): SCODERSEvent[] {
     if (saved) {
       const parsed: SCODERSEvent[] = JSON.parse(saved);
       if (Array.isArray(parsed)) {
-        return parsed.map((evt) => {
+        const migratedFlag = localStorage.getItem('scoders_events_reg_migrated_v2');
+        let migratedChanged = false;
+        const normalized = parsed.map((evt) => {
           const defWin = DEFAULT_EVENT_WINDOWS[evt.id];
+          if (!migratedFlag) {
+            if (evt.id === 'evt-tech-awards-2026' && evt.registrationEndDate === '2026-07-14') {
+              migratedChanged = true;
+              return {
+                ...evt,
+                date: 'January 30, 2027',
+                day: 'Saturday',
+                status: 'upcoming' as const,
+                registrationStatus: 'auto' as const,
+                featured: true,
+                registrationStartDate: '2026-11-01',
+                registrationEndDate: '2027-01-30',
+              };
+            }
+            if (evt.id === 'evt-dev-llm-masterclass' && evt.registrationEndDate === '2026-12-31' && !evt.registrationStatus) {
+              migratedChanged = true;
+              return {
+                ...evt,
+                status: 'completed' as const,
+                registrationStatus: 'closed' as const,
+                registrationStartDate: '2026-08-15',
+                registrationEndDate: '2026-09-24',
+              };
+            }
+          }
           return {
             ...evt,
             registrationStartDate: evt.registrationStartDate || (!evt.registrationEndDate && defWin ? defWin.start : evt.registrationStartDate),
             registrationEndDate: evt.registrationEndDate || (!evt.registrationStartDate && defWin ? defWin.end : evt.registrationEndDate),
+            registrationStatus: evt.registrationStatus || defWin?.registrationStatus,
           };
         });
+        if (!migratedFlag) {
+          localStorage.setItem('scoders_events_reg_migrated_v2', '1');
+          if (migratedChanged) {
+            localStorage.setItem('scoders_dynamic_events', JSON.stringify(normalized));
+            syncToBackend('scoders_dynamic_events', normalized);
+          }
+        }
+        return normalized;
       }
     }
   } catch (e) {
@@ -165,6 +203,7 @@ export function getDynamicEvents(): SCODERSEvent[] {
 
 export function saveDynamicEvents(events: SCODERSEvent[]): void {
   try {
+    localStorage.setItem('scoders_events_reg_migrated_v2', '1');
     localStorage.setItem('scoders_dynamic_events', JSON.stringify(events));
   } catch (e) {
     console.error('Error saving dynamic events:', e);

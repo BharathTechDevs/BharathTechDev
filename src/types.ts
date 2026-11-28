@@ -52,6 +52,7 @@ export interface WorkshopEvent {
   whatsappGroupLink?: string;
   registrationStartDate?: string;
   registrationEndDate?: string;
+  registrationStatus?: 'auto' | 'open' | 'closed';
 }
 
 export interface StartupCommunity {
@@ -136,6 +137,7 @@ export interface SCODERSEvent {
   featured?: boolean;
   registrationStartDate?: string;
   registrationEndDate?: string;
+  registrationStatus?: 'auto' | 'open' | 'closed';
   eventPhotos: {
     id: string;
     caption: string;

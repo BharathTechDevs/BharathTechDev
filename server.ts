@@ -25,6 +25,7 @@ import {
   DEFAULT_WORKSHOP_WINDOWS,
   evaluateRegistrationWindow,
   resolveDefaultDatesForItem,
+  type RegistrationControlStatus,
   type RegistrationSection as RegistrationWindowSection,
   type RegistrationWindowEvaluation,
 } from "./src/utils/registrationWindow.ts";
@@ -1910,6 +1911,95 @@ async function startServer() {
     res.json({ status: "ok", startup: "S-CODERS", razorpay: true, merchantUpiId: "scoders@ybl" });
   });
 
+  // S-CODERS Digital Marketing AI Endpoints
+  app.post("/api/digital-marketing/ai-advisor", async (req, res) => {
+    try {
+      const { businessType, monthlyBudget, primaryObjective, targetAudience } = req.body || {};
+      const ai = getGeminiClient();
+      const response = await ai.models.generateContent({
+        model: "models/gemini-2.5-flash",
+        contents: `Act as the S-CODERS AI Marketing Growth Advisor. Analyze this client profile:
+        - Business Type: ${businessType || 'SaaS Tech'}
+        - Monthly Budget: ₹${monthlyBudget || '50000'}
+        - Primary Objective: ${primaryObjective || 'Generate leads'}
+        - Target Audience: ${targetAudience || 'Founders and developers'}
+        
+        Provide a structured, professional growth advisory report with recommended channel budget split, expected monthly leads, projected ROAS, and 3 strategic action items.`,
+      });
+      res.json({ success: true, analysis: response.text });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || 'AI Advisor error' });
+    }
+  });
+
+  app.post("/api/digital-marketing/competitor-audit", async (req, res) => {
+    try {
+      const { competitorName, competitorWebsite } = req.body || {};
+      const ai = getGeminiClient();
+      const response = await ai.models.generateContent({
+        model: "models/gemini-2.5-flash",
+        contents: `Act as S-CODERS Competitor Intelligence AI. Perform a simulated competitive audit for competitor "${competitorName || 'Competitor'}" (${competitorWebsite || 'https://example.com'}).
+        Identify content frequency gaps, SEO keyword opportunities, ad positioning weaknesses, and actionable differentiation strategies for our client to outrank them.`,
+      });
+      res.json({ success: true, audit: response.text });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || 'Competitor audit error' });
+    }
+  });
+
+  app.post("/api/digital-marketing/content-studio", async (req, res) => {
+    try {
+      const { brandName, contentType, tone, topic } = req.body || {};
+      const ai = getGeminiClient();
+      const response = await ai.models.generateContent({
+        model: "models/gemini-2.5-flash",
+        contents: `Act as S-CODERS AI Automatic Content Studio. Create elite marketing content for brand "${brandName || 'S-CODERS'}".
+        - Content Type: ${contentType || 'Instagram Reel Script / Caption'}
+        - Tone: ${tone || 'Professional, modern and engaging'}
+        - Topic: ${topic || 'Automating developer workflows with AI'}
+        
+        Include hook, body copy, strong call-to-action, and relevant hashtags adhering to brand standards.`,
+      });
+      res.json({ success: true, content: response.text });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || 'Content studio error' });
+    }
+  });
+
+  app.post("/api/digital-marketing/campaign-simulator", async (req, res) => {
+    try {
+      const { budget, duration, objective } = req.body || {};
+      const ai = getGeminiClient();
+      const response = await ai.models.generateContent({
+        model: "models/gemini-2.5-flash",
+        contents: `Act as S-CODERS AI Campaign Simulator. Simulate campaign performance based on:
+        - Budget: ₹${budget || '50000'}
+        - Duration: ${duration || '30 Days'}
+        - Objective: ${objective || 'Lead Generation'}
+        
+        Provide estimated impressions, click-through rate (CTR), cost per click (CPC), cost per lead (CPL), and estimated conversions with appropriate non-guarantee methodology notes.`,
+      });
+      res.json({ success: true, simulation: response.text });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || 'Campaign simulator error' });
+    }
+  });
+
+  app.post("/api/digital-marketing/multilang-generator", async (req, res) => {
+    try {
+      const { text, targetLanguage } = req.body || {};
+      const ai = getGeminiClient();
+      const response = await ai.models.generateContent({
+        model: "models/gemini-2.5-flash",
+        contents: `Act as S-CODERS Multi-Language Marketing Generator. Translate and culturally localize the following marketing copy into ${targetLanguage || 'Kannada'}, ensuring appropriate regional phrasing and festival marketing tone:
+        "${text || 'Grow your business with S-CODERS custom AI agents and multi-channel marketing.'}"`,
+      });
+      res.json({ success: true, translation: response.text });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || 'Multi-language error' });
+    }
+  });
+
   // ==============================================================
   // OFFICIAL WORKSHOP & SERVICE ASSET DOWNLOAD SERVERS (FILE EXPLORER NATIVE)
   // ==============================================================
@@ -3482,7 +3572,8 @@ Return ONLY valid JSON with this structure:
     itemTitle?: string,
     fallbackStartDate?: string,
     fallbackEndDate?: string,
-    fallbackStatus?: string
+    fallbackStatus?: string,
+    fallbackRegistrationStatus?: RegistrationControlStatus
   ): RegistrationWindowEvaluation {
     const cleanId = String(itemId || "").trim();
     const cleanTitle = String(itemTitle || "").trim();
@@ -3505,6 +3596,11 @@ Return ONLY valid JSON with this structure:
       matched?.title || matched?.name || cleanTitle || (section === "workshop" ? "Workshop" : "Event")
     );
     const statusOverride = matched?.status ?? fallbackStatus;
+    const rawControl = matched?.registrationStatus ?? fallbackRegistrationStatus;
+    const registrationStatus: RegistrationControlStatus | undefined =
+      rawControl === "open" || rawControl === "closed" || rawControl === "auto"
+        ? rawControl
+        : undefined;
 
     const rawStart = matched ? matched.registrationStartDate : fallbackStartDate;
     const rawEnd = matched ? matched.registrationEndDate : fallbackEndDate;
@@ -3517,6 +3613,7 @@ Return ONLY valid JSON with this structure:
       startDate,
       endDate,
       statusOverride,
+      registrationStatus,
       nowMs: Date.now(),
     });
   }
@@ -4945,7 +5042,9 @@ Return ONLY valid JSON with this structure:
           detectedItemId,
           detectedItemTitle,
           notes?.registrationStartDate,
-          notes?.registrationEndDate
+          notes?.registrationEndDate,
+          notes?.status,
+          notes?.registrationStatus
         );
         if (!winEval.allowed) {
           return res.status(403).json({
@@ -6553,7 +6652,7 @@ Return ONLY valid JSON with this structure:
   app.post("/api/registrations/check-window", (req, res) => {
     try {
       res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-      const { section: rawSection, itemId, itemTitle, startDate, endDate, statusOverride } = req.body || {};
+      const { section: rawSection, itemId, itemTitle, startDate, endDate, statusOverride, registrationStatus } = req.body || {};
       const section = normalizeSectionName(rawSection);
       if (section !== "workshop" && section !== "event") {
         return res.status(400).json({ success: false, error: "section must be workshop or event." });
@@ -6566,7 +6665,8 @@ Return ONLY valid JSON with this structure:
         itemTitle,
         startDate,
         endDate,
-        statusOverride
+        statusOverride,
+        registrationStatus
       );
       return res.status(windowStatus.allowed ? 200 : 403).json({
         success: windowStatus.allowed,
@@ -6628,7 +6728,8 @@ Return ONLY valid JSON with this structure:
           cleanItemTitle,
           metadata?.registrationStartDate,
           metadata?.registrationEndDate,
-          metadata?.status
+          metadata?.status,
+          metadata?.registrationStatus
         );
         if (!winEval.allowed) {
           return res.status(403).json({

@@ -1,5 +1,6 @@
 export type RegistrationSection = 'workshop' | 'event';
 export type RegistrationWindowStatus = 'OPEN' | 'NOT_STARTED' | 'CLOSED';
+export type RegistrationControlStatus = 'auto' | 'open' | 'closed';
 
 export interface RegistrationWindowEvaluation {
   section: RegistrationSection;
@@ -7,6 +8,7 @@ export interface RegistrationWindowEvaluation {
   itemTitle: string;
   status: RegistrationWindowStatus;
   allowed: boolean;
+  registrationStatus?: RegistrationControlStatus;
   startDate?: string;
   endDate?: string;
   startDateDisplay: string;
@@ -18,17 +20,31 @@ export interface RegistrationWindowEvaluation {
   serverNowIso?: string;
 }
 
-export const DEFAULT_WORKSHOP_WINDOWS: Record<string, { start: string; end: string }> = {
+export const DEFAULT_WORKSHOP_WINDOWS: Record<
+  string,
+  { start: string; end: string; registrationStatus?: RegistrationControlStatus }
+> = {
   'w-1': { start: '2026-11-01', end: '2026-12-31' },
   'w-2': { start: '2026-11-01', end: '2026-12-31' },
   'w-3': { start: '2026-11-01', end: '2026-12-31' },
 };
 
-export const DEFAULT_EVENT_WINDOWS: Record<string, { start: string; end: string }> = {
-  'evt-ai-hackathon-2026': { start: '2026-11-01', end: '2026-12-31' },
-  'evt-founder-meetup-14': { start: '2026-11-01', end: '2026-12-31' },
-  'evt-dev-llm-masterclass': { start: '2026-11-01', end: '2026-12-31' },
-  'evt-tech-awards-2026': { start: '2026-06-15', end: '2026-07-14' },
+export const DEFAULT_EVENT_WINDOWS: Record<
+  string,
+  { start: string; end: string; registrationStatus?: RegistrationControlStatus }
+> = {
+  'evt-ai-hackathon-2026': { start: '2026-11-01', end: '2027-12-31', registrationStatus: 'auto' },
+  'evt-founder-meetup-14': { start: '2026-11-01', end: '2027-12-31', registrationStatus: 'auto' },
+  'evt-dev-llm-masterclass': {
+    start: '2026-01-01',
+    end: '2027-12-31',
+    registrationStatus: 'open',
+  },
+  'evt-tech-awards-2026': {
+    start: '2026-11-01',
+    end: '2027-01-30',
+    registrationStatus: 'closed',
+  },
 };
 
 const MONTHS_LONG = [
@@ -99,6 +115,16 @@ export function getTodayIsoDateIst(nowMs?: number): string {
   }
 }
 
+export function addDaysToIsoDate(isoDate: string, days: number): string {
+  const clean = normalizeIsoDateOnly(isoDate) || getTodayIsoDateIst();
+  const [y, m, d] = clean.split('-').map(Number);
+  const utc = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + days));
+  const yy = utc.getUTCFullYear();
+  const mm = String(utc.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(utc.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
 export function parseStartTimestampIst(isoDate: string): number {
   const clean = normalizeIsoDateOnly(isoDate);
   if (!clean) return NaN;
@@ -158,6 +184,7 @@ export function evaluateRegistrationWindow(params: {
   startDate?: string;
   endDate?: string;
   statusOverride?: string;
+  registrationStatus?: RegistrationControlStatus;
   nowMs?: number;
 }): RegistrationWindowEvaluation {
   const {
@@ -167,6 +194,11 @@ export function evaluateRegistrationWindow(params: {
     statusOverride,
     nowMs = getAuthoritativeNowMs(),
   } = params;
+
+  const map = section === 'workshop' ? DEFAULT_WORKSHOP_WINDOWS : DEFAULT_EVENT_WINDOWS;
+  const def = itemId ? map[itemId] : undefined;
+  const effectiveControl: RegistrationControlStatus =
+    params.registrationStatus || def?.registrationStatus || 'auto';
 
   const { startDate, endDate } = resolveDefaultDatesForItem(
     section,
@@ -186,6 +218,53 @@ export function evaluateRegistrationWindow(params: {
   const sectionLabel = section === 'workshop' ? 'workshop' : 'event';
   const sectionPlural = section === 'workshop' ? 'workshops' : 'events';
 
+  // Explicit Admin Close override
+  if (effectiveControl === 'closed') {
+    const timelineSentence =
+      startDate && endDate
+        ? `The registration window for this ${sectionLabel} (${startDateDisplay} to ${endDateDisplay}) has been closed by the S-CODERS Administrator. `
+        : '';
+    return {
+      section,
+      itemId,
+      itemTitle,
+      status: 'CLOSED',
+      allowed: false,
+      registrationStatus: 'closed',
+      startDate: startDate || undefined,
+      endDate: endDate || undefined,
+      startDateDisplay,
+      endDateDisplay,
+      startDateShort,
+      endDateShort,
+      headline: 'Registration Closed!',
+      message: `${timelineSentence}Registrations are officially closed for this ${sectionLabel}. You can no longer register for this ${sectionLabel}. Kindly look forward to our upcoming ${sectionPlural}. Thank you!`,
+    };
+  }
+
+  // Explicit Admin Force Open override
+  if (effectiveControl === 'open') {
+    return {
+      section,
+      itemId,
+      itemTitle,
+      status: 'OPEN',
+      allowed: true,
+      registrationStatus: 'open',
+      startDate: startDate || undefined,
+      endDate: endDate || undefined,
+      startDateDisplay,
+      endDateDisplay,
+      startDateShort,
+      endDateShort,
+      headline: 'Registration Open',
+      message:
+        startDate && endDate
+          ? `Registrations are open from ${startDateDisplay} to ${endDateDisplay}.`
+          : 'Registrations are currently open.',
+    };
+  }
+
   // Completed status without explicit future end date is always closed
   if (statusOverride === 'completed' && (Number.isNaN(endMs) || nowMs > endMs)) {
     const timelineSentence =
@@ -198,6 +277,7 @@ export function evaluateRegistrationWindow(params: {
       itemTitle,
       status: 'CLOSED',
       allowed: false,
+      registrationStatus: 'auto',
       startDate: startDate || undefined,
       endDate: endDate || undefined,
       startDateDisplay,
@@ -219,6 +299,7 @@ export function evaluateRegistrationWindow(params: {
       itemTitle,
       status: 'NOT_STARTED',
       allowed: false,
+      registrationStatus: 'auto',
       startDate,
       endDate: endDate || undefined,
       startDateDisplay,
@@ -240,6 +321,7 @@ export function evaluateRegistrationWindow(params: {
       itemTitle,
       status: 'CLOSED',
       allowed: false,
+      registrationStatus: 'auto',
       startDate: startDate || undefined,
       endDate,
       startDateDisplay,
@@ -257,6 +339,7 @@ export function evaluateRegistrationWindow(params: {
     itemTitle,
     status: 'OPEN',
     allowed: true,
+    registrationStatus: 'auto',
     startDate: startDate || undefined,
     endDate: endDate || undefined,
     startDateDisplay,
@@ -302,6 +385,7 @@ export async function checkServerRegistrationWindow(params: {
   startDate?: string;
   endDate?: string;
   statusOverride?: string;
+  registrationStatus?: RegistrationControlStatus;
 }): Promise<RegistrationWindowEvaluation> {
   if (typeof window === 'undefined' || typeof fetch === 'undefined') {
     return evaluateRegistrationWindow(params);
@@ -318,6 +402,7 @@ export async function checkServerRegistrationWindow(params: {
         startDate: params.startDate,
         endDate: params.endDate,
         statusOverride: params.statusOverride,
+        registrationStatus: params.registrationStatus,
       }),
     });
 

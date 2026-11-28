@@ -1,7 +1,7 @@
 import { useState, useEffect, lazy, Suspense } from 'react';
 import { 
   MessageSquare, MessageCircle, ArrowUp, X, Lock,
-  Cpu, Users, BookOpen, Globe, Receipt, PhoneCall, ArrowRight 
+  Cpu, Users, BookOpen, Globe, Receipt, PhoneCall, ArrowRight, Target 
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import Header from './components/Header';
@@ -13,6 +13,7 @@ import About from './components/About';
 import Team from './components/Team';
 import Services from './components/Services';
 import Workshops from './components/Workshops';
+import DigitalMarketing from './components/DigitalMarketing';
 import Communities from './components/Communities';
 import Payments from './components/Payments';
 import Contact from './components/Contact';
@@ -34,9 +35,9 @@ import {
   fetchUserPrivateInfoFromFirestore,
 } from './firebase';
 
-type AppView = 'home' | 'about' | 'crew' | 'services' | 'workshops' | 'communities' | 'payments' | 'contact' | 'admin' | 'networking' | 'events' | 'portal' | 'policies' | 'careers';
+type AppView = 'home' | 'about' | 'crew' | 'services' | 'workshops' | 'digital-marketing' | 'communities' | 'payments' | 'contact' | 'admin' | 'networking' | 'events' | 'portal' | 'policies' | 'careers';
 
-const VALID_VIEWS: AppView[] = ['home', 'about', 'crew', 'services', 'workshops', 'communities', 'payments', 'contact', 'admin', 'networking', 'events', 'portal', 'policies', 'careers'];
+const VALID_VIEWS: AppView[] = ['home', 'about', 'crew', 'services', 'workshops', 'digital-marketing', 'communities', 'payments', 'contact', 'admin', 'networking', 'events', 'portal', 'policies', 'careers'];
 
 function resolveViewFromUrl(): AppView {
   try {
@@ -534,6 +535,26 @@ export default function App() {
                       </button>
                     </div>
 
+                    {/* 4. Digital Marketing Teaser */}
+                    <div className="bg-brand-card/40 border border-white/5 rounded-2xl p-6 sm:p-8 hover:border-brand-teal/30 transition-all duration-300 group flex flex-col justify-between">
+                      <div>
+                        <div className="p-3 bg-brand-teal/10 rounded-xl w-fit text-brand-teal mb-6">
+                          <Target className="w-6 h-6" />
+                        </div>
+                        <h3 className="text-xl font-display font-bold text-white mb-3 group-hover:text-brand-teal transition-colors">Digital Marketing & AI Growth</h3>
+                        <p className="text-gray-400 text-sm font-sans font-light leading-relaxed mb-6">
+                          Explore AI Marketing Growth Advisor, Competitor Intelligence AI, Automated Content Studios, and multi-channel lead generation campaigns.
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => { handleViewChange('digital-marketing'); }}
+                        className="flex items-center gap-1.5 text-sm font-mono font-bold text-brand-teal hover:text-white transition-colors cursor-pointer group self-start focus:outline-none"
+                      >
+                        Explore Digital Marketing
+                        <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                      </button>
+                    </div>
+
                     {/* 4. Communities Teaser */}
                     <div className="bg-brand-card/40 border border-white/5 rounded-2xl p-6 sm:p-8 hover:border-brand-teal/30 transition-all duration-300 group flex flex-col justify-between">
                       <div>
@@ -653,6 +674,20 @@ export default function App() {
             >
               <Suspense fallback={<ViewLoader />}>
                 <Workshops onBookWorkshop={handleBookWorkshopInApp} />
+              </Suspense>
+            </motion.div>
+          )}
+
+          {currentView === 'digital-marketing' && (
+            <motion.div
+              key="digital-marketing"
+              initial={{ opacity: 0, y: 15 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -15 }}
+              transition={{ duration: 0.3 }}
+            >
+              <Suspense fallback={<ViewLoader />}>
+                <DigitalMarketing onNavigate={(v) => handleViewChange(v)} />
               </Suspense>
             </motion.div>
           )}

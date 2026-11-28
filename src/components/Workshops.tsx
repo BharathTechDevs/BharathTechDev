@@ -360,6 +360,7 @@ export default function Workshops({ onBookWorkshop }: WorkshopsProps) {
     itemTitle: activeWorkshop.title,
     startDate: activeWorkshop.registrationStartDate,
     endDate: activeWorkshop.registrationEndDate,
+    registrationStatus: activeWorkshop.registrationStatus,
     nowMs: windowTickNowMs,
   });
 
@@ -474,6 +475,7 @@ export default function TenantDashboard() {
             location: activeWorkshop.location,
             registrationStartDate: activeWorkshop.registrationStartDate,
             registrationEndDate: activeWorkshop.registrationEndDate,
+            registrationStatus: activeWorkshop.registrationStatus,
           },
           actionUrl: buildPublicShareUrl('/?view=workshops'),
         }),
@@ -590,6 +592,7 @@ export default function TenantDashboard() {
       itemTitle: activeWorkshop.title,
       startDate: activeWorkshop.registrationStartDate,
       endDate: activeWorkshop.registrationEndDate,
+      registrationStatus: activeWorkshop.registrationStatus,
     });
     setWindowTickNowMs(getAuthoritativeNowMs());
     if (!serverWin.allowed) {
@@ -626,6 +629,7 @@ export default function TenantDashboard() {
             tickets: payTicketsCount,
             registrationStartDate: activeWorkshop.registrationStartDate,
             registrationEndDate: activeWorkshop.registrationEndDate,
+            registrationStatus: activeWorkshop.registrationStatus,
           }
         })
       });
@@ -673,6 +677,7 @@ export default function TenantDashboard() {
         itemTitle: activeWorkshop.title,
         startDate: activeWorkshop.registrationStartDate,
         endDate: activeWorkshop.registrationEndDate,
+        registrationStatus: activeWorkshop.registrationStatus,
         nowMs: getAuthoritativeNowMs(),
       });
       if (!offlineWin.allowed) {
@@ -1588,6 +1593,7 @@ export default function TenantDashboard() {
                 itemTitle: w.title,
                 startDate: w.registrationStartDate,
                 endDate: w.registrationEndDate,
+                registrationStatus: w.registrationStatus,
                 nowMs: windowTickNowMs,
               });
               return (
@@ -3087,6 +3093,7 @@ export default function TenantDashboard() {
                       itemTitle: activeWorkshop.title,
                       startDate: activeWorkshop.registrationStartDate,
                       endDate: activeWorkshop.registrationEndDate,
+                      registrationStatus: activeWorkshop.registrationStatus,
                       nowMs: getAuthoritativeNowMs(),
                     })
                   : null);

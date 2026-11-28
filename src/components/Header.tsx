@@ -75,7 +75,8 @@ export default function Header({
       label: 'Solutions',
       items: [
         { name: 'Services', desc: 'n8n pipelines, custom AI agents & React products', view: 'services', icon: Cpu },
-        { name: 'Workshops', desc: 'Live training masterclasses & interactive coding labs', view: 'workshops', icon: BookOpen }
+        { name: 'Workshops', desc: 'Live training masterclasses & interactive coding labs', view: 'workshops', icon: BookOpen },
+        { name: 'Digital Marketing', desc: 'AI marketing growth advisor, content studio & multi-channel ads', view: 'digital-marketing', icon: Target }
       ]
     },
     {
