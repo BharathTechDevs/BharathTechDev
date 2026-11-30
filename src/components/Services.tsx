@@ -1569,27 +1569,29 @@ export default function Services({ onPayDeposit, onSelectService }: ServicesProp
                                     }),
                                   });
                                   const d = await r.json().catch(() => ({}));
-                                  if (!r.ok || !d?.success) {
-                                    setResendSvcStatus({ ok: false, msg: d?.error || 'Could not resend email.' });
+                                  const delivered = Boolean(r.ok && d?.success && d?.realEmailDelivered === true);
+                                  setRegSuccessMeta((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          emailSent: delivered,
+                                          realEmailDelivered: delivered,
+                                          deliveryMode: d?.deliveryMode || (delivered ? 'smtp' : 'failed'),
+                                          emailError: delivered ? undefined : (d?.error || 'Email delivery failed.'),
+                                          previewUrl: d?.previewUrl || prev.previewUrl,
+                                        }
+                                      : prev
+                                  );
+                                  if (!delivered) {
+                                    setResendSvcStatus({
+                                      ok: false,
+                                      msg: d?.error || 'Could not deliver confirmation email to your inbox. Please try again.',
+                                    });
                                   } else {
                                     setResendSvcStatus({
                                       ok: true,
-                                      msg: d.realEmailDelivered
-                                        ? `Delivered to ${d.to || regSuccessMeta?.email || regEmail} inbox!`
-                                        : 'Confirmation re-sent via scoders82@gmail.com.',
+                                      msg: `Delivered to ${d.to || regSuccessMeta?.email || regEmail} from scoders82@gmail.com!`,
                                     });
-                                    setRegSuccessMeta((prev) =>
-                                      prev
-                                        ? {
-                                            ...prev,
-                                            emailSent: Boolean(d.emailSent),
-                                            realEmailDelivered: Boolean(d.realEmailDelivered),
-                                            deliveryMode: d.deliveryMode,
-                                            emailError: d.error,
-                                            previewUrl: d.previewUrl || prev.previewUrl,
-                                          }
-                                        : prev
-                                    );
                                   }
                                 } catch {
                                   setResendSvcStatus({ ok: false, msg: 'Network error while resending.' });
@@ -3198,6 +3200,44 @@ export function ServiceProjectSpaceDashboard({
   const [isCancelling, setIsCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
 
+  // Resend Service Confirmation Email states
+  const [resendingWorkspaceEmail, setResendingWorkspaceEmail] = useState(false);
+  const [workspaceResendStatus, setWorkspaceResendStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const handleResendServiceWorkspaceEmail = async () => {
+    if (!regInfo?.key || regInfo.key === 'ENTER-KEY-TO-VERIFY' || resendingWorkspaceEmail) return;
+    setResendingWorkspaceEmail(true);
+    setWorkspaceResendStatus(null);
+    try {
+      const targetEmail = (feedEmail || regInfo?.email || '').trim().toLowerCase();
+      const res = await fetch('/api/registrations/resend-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uid: regInfo.key,
+          email: targetEmail || undefined,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      const delivered = Boolean(res.ok && json?.success && json?.realEmailDelivered === true);
+      if (!delivered) {
+        setWorkspaceResendStatus({
+          ok: false,
+          msg: json?.error || 'Could not deliver confirmation email to your inbox. Please try again.',
+        });
+        return;
+      }
+      setWorkspaceResendStatus({
+        ok: true,
+        msg: `Confirmation email delivered to ${json.to || targetEmail} from scoders82@gmail.com!`,
+      });
+    } catch {
+      setWorkspaceResendStatus({ ok: false, msg: 'Network error while resending confirmation email.' });
+    } finally {
+      setResendingWorkspaceEmail(false);
+    }
+  };
+
   const persistClientInformation = async (syncBackend: boolean = true): Promise<boolean> => {
     try {
       localStorage.setItem(
@@ -3425,7 +3465,19 @@ export function ServiceProjectSpaceDashboard({
             Budget: <strong className="text-white">{regInfo.budget || 'TBD'}</strong> • Timeline: <strong className="text-white">{regInfo.timeline || 'TBD'}</strong> • Direct 1-on-1 sprint coordination with S-CODERS Lead Developers
           </span>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {regInfo?.key && regInfo.key !== 'ENTER-KEY-TO-VERIFY' && (
+            <button
+              type="button"
+              onClick={handleResendServiceWorkspaceEmail}
+              disabled={resendingWorkspaceEmail}
+              className="px-3.5 py-1.5 bg-white/10 hover:bg-brand-teal hover:text-brand-dark border border-white/15 text-white font-mono font-bold text-xs uppercase tracking-wider rounded-xl transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              title="Resend Service confirmation email from scoders82@gmail.com"
+            >
+              <Mail className={`w-3.5 h-3.5 ${resendingWorkspaceEmail ? 'animate-pulse' : ''}`} />
+              <span>{resendingWorkspaceEmail ? 'Sending Email...' : 'Resend Email'}</span>
+            </button>
+          )}
           <a
             href="https://chat.whatsapp.com/CgksCDeW7LnINcEvGwn7kK"
             target="_blank"
@@ -3437,6 +3489,25 @@ export function ServiceProjectSpaceDashboard({
           </a>
         </div>
       </div>
+
+      {workspaceResendStatus && (
+        <div
+          className={`px-4 py-2.5 rounded-xl border text-xs font-mono flex items-center justify-between gap-2 ${
+            workspaceResendStatus.ok
+              ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+              : 'bg-red-500/15 border-red-500/35 text-red-300'
+          }`}
+        >
+          <span>{workspaceResendStatus.msg}</span>
+          <button
+            type="button"
+            onClick={() => setWorkspaceResendStatus(null)}
+            className="text-gray-400 hover:text-white cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* 2. DEVELOPERS SECTION - MATCHING IMAGE 1 DESIGN */}
       <div className="space-y-4">

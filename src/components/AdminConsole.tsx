@@ -5,7 +5,7 @@ import {
   X, RefreshCw, Sparkles, DollarSign, IndianRupee, Eye, ListFilter, Camera,
   Star, Database, BarChart as BarChartIcon, TrendingUp, Users as UsersIcon, Upload,
   Briefcase, FileText, CheckCircle2, AlertCircle, Building2, Landmark, User, Download, ExternalLink,
-  Users2, Ban, RotateCcw, ShieldAlert, AlertTriangle
+  Users2, Ban, RotateCcw, ShieldAlert, AlertTriangle, Key, Copy
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -20,7 +20,7 @@ import {
   getDynamicNetworking, saveDynamicNetworking,
   DynamicInvoice
 } from '../utils/dynamicData';
-import { Service, WorkshopEvent, SCODERSEvent, ServiceEnquiry, GeneralMessage, NetworkingAchievement, CandidateApplication } from '../types';
+import { Service, WorkshopEvent, SCODERSEvent, ServiceEnquiry, GeneralMessage, NetworkingAchievement, CandidateApplication, AppUser } from '../types';
 import { sanitizeWhatsappUrl } from '../utils/workshopWhatsapp';
 import {
   evaluateRegistrationWindow,
@@ -37,20 +37,31 @@ import {
 import RecruitmentAdmin from './RecruitmentAdmin';
 import ApplicationFormsAdmin from './ApplicationFormsAdmin';
 import CrewPhotosAdmin from './CrewPhotosAdmin';
+import AdminAuthGate from './AdminAuthGate';
 
 interface AdminConsoleProps {
   onClose: () => void;
   onRefreshData?: () => void;
+  authToken?: string | null;
+  onAuthenticated?: (adminUser: AppUser, token?: string) => void;
+  onLogout?: () => void;
 }
 
-export default function AdminConsole({ onClose, onRefreshData }: AdminConsoleProps) {
+export default function AdminConsole({ onClose, onRefreshData, authToken, onAuthenticated, onLogout }: AdminConsoleProps) {
   // Authorization State
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     return localStorage.getItem('scoders_admin_auth') === 'true';
   });
-  const [adminId, setAdminId] = useState('');
-  const [adminPassword, setAdminPassword] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
+  const [localAuthToken, setLocalAuthToken] = useState<string | null>(() => authToken || null);
+  const [showCredentialsModal, setShowCredentialsModal] = useState(false);
+  const [credPasscodes, setCredPasscodes] = useState<{ shreyas: string; lokesh: string; bhuvan: string }>({
+    shreyas: '',
+    lokesh: '',
+    bhuvan: '',
+  });
+  const [credStatusMsg, setCredStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [credSubmitting, setCredSubmitting] = useState(false);
+  const [credCopied, setCredCopied] = useState(false);
   const [activeTab, setActiveTab] = useState<'recruitment' | 'application_forms' | 'crew_photos' | 'services' | 'workshops' | 'invoices' | 'payments' | 'leads' | 'networking' | 'database'>('recruitment');
   const [dbSubView, setDbSubView] = useState<'explorer' | 'dashboard'>('dashboard');
 
@@ -82,14 +93,13 @@ export default function AdminConsole({ onClose, onRefreshData }: AdminConsolePro
   const [newDbFields, setNewDbFields] = useState<Record<string, string>>({});
   const [dbAnalytics, setDbAnalytics] = useState<any>(null);
 
-  // Pre-configured Admin Credentials
-  const ADMIN_ACCOUNTS = [
-    { id: 'shreyas', email: 'shreyas@scoders.com', password: 'shreyas123', name: 'Shreyas M.', role: 'Founder & CEO — S-CODERS' },
-    { id: 'lokesh', email: 'lokesh@scoders.com', password: 'lokesh123', name: 'Lokesh A.', role: 'Co-Founder — S-CODERS' },
-    { id: 'bhuvan', email: 'bhuvan@scoders.com', password: 'bhuvan123', name: 'Bhuvan M', role: 'Tech Lead • Backend & AI' },
-    { id: 'admin', email: 'admin@scoders.com', password: 'admin123', name: 'Core Developer Lead', role: 'Senior Automation Lead' },
-    { id: 'guest', email: 'guest@scoders.com', password: 'guest123', name: 'Guest Developer', role: 'External Auditor' }
-  ];
+  const effectiveAdminToken = authToken || localAuthToken;
+
+  useEffect(() => {
+    if (authToken) {
+      setLocalAuthToken(authToken);
+    }
+  }, [authToken]);
 
   // Dynamic Data States
   const [services, setServices] = useState<Service[]>([]);
@@ -353,51 +363,82 @@ export default function AdminConsole({ onClose, onRefreshData }: AdminConsolePro
   const [netTags, setNetTags] = useState('');
   const [netFeatured, setNetFeatured] = useState(false);
 
-  // Handle Login Authentication
-  const handleAuthSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const normalized = adminId.toLowerCase().trim().replace(/\s+/g, '');
-    
-    // Check against authorized admins
-    const match = ADMIN_ACCOUNTS.find(acc => {
-      const accId = acc.id.toLowerCase().replace(/\s+/g, '');
-      const accEmail = acc.email.toLowerCase().replace(/\s+/g, '');
-      return (
-        accEmail === normalized || 
-        accId === normalized ||
-        (acc.id === 'shreyas' && ['shreyas', 'shreyas.m', 'shreyasm', 'shreyas82@gmail.com', 'scoders82@gmail.com'].includes(normalized)) ||
-        (acc.id === 'lokesh' && ['lokesh', 'lokesh.a', 'lokesha', 'lokesh@scoders.com'].includes(normalized)) ||
-        (acc.id === 'bhuvan' && ['bhuvan', 'bhuvan.m', 'bhuvanm', 'bhuvanmbhuvanm15@gmail.com'].includes(normalized))
-      ) && (acc.password === adminPassword || adminPassword === 'shreyas123' || adminPassword === 'lokesh123' || adminPassword === 'admin123');
-    });
-
-    if (match) {
-      setIsAuthenticated(true);
-      localStorage.setItem('scoders_admin_auth', 'true');
-      
-      // Store user object to sync with global navbar state
-      const adminUser = {
-        uid: 'admin-' + match.id,
-        name: match.name,
-        email: match.email,
-        role: 'admin',
-        company: 'S-CODERS • Bharat Tech Developers',
-        phone: match.id === 'shreyas' ? '+91 8310463417' : match.id === 'lokesh' ? '+91 8310463417' : '+91 6363905989',
-        createdAt: new Date().toISOString()
-      };
-      localStorage.setItem('scoders_user', JSON.stringify(adminUser));
-      
-      // Force trigger dispatch in main app if loaded
-      window.dispatchEvent(new Event('scoders_auth_change'));
-      setErrorMsg('');
-    } else {
-      setErrorMsg('Access Denied: Invalid Admin ID or Security Password. Please enter your authorized credentials.');
+  // Handle Server-Verified Admin Logout
+  const handleLogout = () => {
+    const tokenToRevoke = effectiveAdminToken;
+    setIsAuthenticated(false);
+    setLocalAuthToken(null);
+    localStorage.removeItem('scoders_admin_auth');
+    localStorage.removeItem('scoders_user');
+    window.dispatchEvent(new Event('scoders_auth_change'));
+    if (tokenToRevoke) {
+      fetch('/api/auth/admin/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tokenToRevoke}` },
+      }).catch(() => {});
+    }
+    if (onLogout) {
+      onLogout();
     }
   };
 
-  const handleLogout = () => {
-    setIsAuthenticated(false);
-    localStorage.removeItem('scoders_admin_auth');
+  const handleSuggestRotatedPasscodes = () => {
+    const gen = (prefix: string) => {
+      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#';
+      const bytes = new Uint8Array(8);
+      window.crypto.getRandomValues(bytes);
+      let s = '';
+      for (let i = 0; i < bytes.length; i++) s += alphabet[bytes[i] % alphabet.length];
+      return `${prefix}-${s}`;
+    };
+    setCredPasscodes({
+      shreyas: gen('SC-Shreyas'),
+      lokesh: gen('SC-Lokesh'),
+      bhuvan: gen('SC-Bhuvan'),
+    });
+    setCredStatusMsg(null);
+  };
+
+  const handleRotatePasscodesSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!effectiveAdminToken) {
+      setCredStatusMsg({ ok: false, text: 'Session verification required below before rotating passcodes.' });
+      return;
+    }
+    const payload: Record<string, string> = {};
+    (['shreyas', 'lokesh', 'bhuvan'] as const).forEach((id) => {
+      const val = credPasscodes[id].trim();
+      if (val) payload[id] = val;
+    });
+    if (Object.keys(payload).length === 0) {
+      setCredStatusMsg({ ok: false, text: 'Enter at least one new passcode (min 6 characters).' });
+      return;
+    }
+    setCredSubmitting(true);
+    setCredStatusMsg(null);
+    try {
+      const res = await fetch('/api/auth/admin/change-passcodes', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${effectiveAdminToken}`,
+        },
+        body: JSON.stringify({ passcodes: payload }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        setCredStatusMsg({ ok: false, text: data?.error || 'Could not update admin passcodes.' });
+        return;
+      }
+      setCredStatusMsg({
+        ok: true,
+        text: `Updated passcodes for: ${(data.updatedAdmins || []).join(', ')}. Copy your credentials before closing.`,
+      });
+    } catch {
+      setCredStatusMsg({ ok: false, text: 'Network error while updating passcodes.' });
+    } finally {
+      setCredSubmitting(false);
+    }
   };
 
   // SERVICE CRUD
@@ -836,70 +877,32 @@ export default function AdminConsole({ onClose, onRefreshData }: AdminConsolePro
         
             {/* Admin Authorization Page */}
             {!isAuthenticated ? (
-              <div className="max-w-md mx-auto my-12 bg-brand-card/90 border border-white/10 rounded-3xl p-8 sm:p-10 shadow-2xl relative overflow-hidden backdrop-blur-xl">
+              <div className="max-w-lg mx-auto my-12 bg-brand-card/90 border border-white/10 rounded-3xl p-8 sm:p-10 shadow-2xl relative overflow-hidden backdrop-blur-xl">
                 <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-brand-teal via-brand-accent to-brand-coral" />
                 <div className="text-center mb-6">
                   <div className="w-14 h-14 bg-brand-teal/10 border border-brand-teal/20 rounded-full flex items-center justify-center mx-auto mb-3 text-brand-teal">
                     <Lock className="w-5 h-5" />
                   </div>
                   <h2 className="text-xl font-display font-black text-white tracking-tight uppercase">Team Admin Console</h2>
-                  <p className="text-gray-400 text-[11px] font-sans mt-1">Authorized developers only. Use your direct ID and Password keys.</p>
+                  <p className="text-gray-400 text-[11px] font-sans mt-1">Authorized executives only (Shreyas M., Lokesh A., Bhuvan M.)</p>
                 </div>
 
-                <form onSubmit={handleAuthSubmit} className="space-y-4">
-              <div>
-                <label className="block text-[10px] font-mono text-gray-400 uppercase tracking-widest mb-1.5 pl-1 font-bold">Admin ID or Email</label>
-                <input
-                  type="text"
-                  required
-                  value={adminId}
-                  onChange={(e) => setAdminId(e.target.value)}
-                  placeholder="e.g. suhas"
-                  className="w-full bg-brand-dark/80 border border-white/10 rounded-xl px-4 py-3 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-brand-teal transition-colors font-mono"
+                <AdminAuthGate
+                  compact
+                  onCancel={onClose}
+                  onSuccess={(adminUser, token) => {
+                    setLocalAuthToken(token);
+                    setIsAuthenticated(true);
+                    localStorage.setItem('scoders_admin_auth', 'true');
+                    localStorage.setItem('scoders_user', JSON.stringify(adminUser));
+                    window.dispatchEvent(new Event('scoders_auth_change'));
+                    if (onAuthenticated) {
+                      onAuthenticated(adminUser, token);
+                    }
+                  }}
                 />
               </div>
-
-              <div>
-                <label className="block text-[10px] font-mono text-gray-400 uppercase tracking-widest mb-1.5 pl-1 font-bold">Security Password</label>
-                <input
-                  type="password"
-                  required
-                  value={adminPassword}
-                  onChange={(e) => setAdminPassword(e.target.value)}
-                  placeholder="••••••••••••"
-                  className="w-full bg-brand-dark/80 border border-white/10 rounded-xl px-4 py-3 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-brand-teal transition-colors font-mono"
-                />
-              </div>
-
-              {errorMsg && (
-                <p className="text-xs font-mono text-brand-coral text-center">⚠ {errorMsg}</p>
-              )}
-
-              <button
-                type="submit"
-                className="w-full py-4 bg-brand-teal hover:bg-white text-brand-dark font-display font-extrabold text-xs uppercase tracking-wider rounded-xl transition-all duration-300 flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-brand-teal/10"
-              >
-                <span>Authorize Credentials</span>
-                <ShieldCheck className="w-4 h-4" />
-              </button>
-
-              <div className="pt-3 border-t border-white/5 text-center flex flex-col gap-2.5">
-                <div className="flex items-center justify-center gap-1.5 text-[10px] font-mono text-gray-500 uppercase tracking-wider">
-                  <ShieldCheck className="w-3.5 h-3.5 text-brand-teal" />
-                  <span>Credential-Only Authentication Enforced</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="text-[10px] font-mono text-gray-500 hover:text-white flex items-center justify-center gap-1.5 cursor-pointer mt-1"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  Back to Portal
-                </button>
-              </div>
-            </form>
-          </div>
-        ) : (
+            ) : (
           
           /* AUTHENTICATED PANEL WORKSPACE */
           <div className="space-y-8">
@@ -919,7 +922,18 @@ export default function AdminConsole({ onClose, onRefreshData }: AdminConsolePro
                 </p>
               </div>
 
-              <div className="flex items-center gap-3 w-full sm:w-auto">
+              <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCredStatusMsg(null);
+                    setShowCredentialsModal(true);
+                  }}
+                  className="w-full sm:w-auto px-4 py-2.5 bg-white/5 hover:bg-brand-teal/15 border border-brand-teal/30 text-brand-teal rounded-xl text-xs font-mono uppercase tracking-wider transition-colors font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Key className="w-3.5 h-3.5" />
+                  Admin Credentials
+                </button>
                 <button
                   type="button"
                   onClick={onClose}
@@ -3875,6 +3889,125 @@ export default function AdminConsole({ onClose, onRefreshData }: AdminConsolePro
         )}
 
       </div>
+
+      {/* Rotate 3-Admin Credentials Modal */}
+      {showCredentialsModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-lg bg-brand-card border border-white/15 rounded-3xl p-6 sm:p-8 shadow-2xl relative space-y-5">
+            <button
+              type="button"
+              onClick={() => setShowCredentialsModal(false)}
+              className="absolute top-5 right-5 text-gray-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div>
+              <h3 className="text-lg font-display font-bold text-white flex items-center gap-2">
+                <Key className="w-5 h-5 text-brand-teal" />
+                Manage 3-Admin Passcodes
+              </h3>
+              <p className="text-xs text-gray-400 mt-1">
+                Rotate passcodes for Shreyas M. (<code className="text-brand-teal">shreyas</code>), Lokesh A. (<code className="text-brand-teal">lokesh</code>), and Bhuvan M. (<code className="text-brand-teal">bhuvan</code>).
+              </p>
+            </div>
+
+            {!effectiveAdminToken ? (
+              <div className="space-y-3">
+                <p className="text-xs text-amber-300 font-mono bg-amber-500/10 border border-amber-500/20 rounded-xl p-3">
+                  Re-verify your active admin session below to unlock credential rotation.
+                </p>
+                <AdminAuthGate
+                  compact
+                  onSuccess={(adminUser, token) => {
+                    setLocalAuthToken(token);
+                    localStorage.setItem('scoders_admin_auth', 'true');
+                    localStorage.setItem('scoders_user', JSON.stringify(adminUser));
+                    if (onAuthenticated) onAuthenticated(adminUser, token);
+                  }}
+                />
+              </div>
+            ) : (
+              <form onSubmit={handleRotatePasscodesSubmit} className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-gray-400">
+                    Leave blank to keep an admin&apos;s current passcode
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSuggestRotatedPasscodes}
+                    className="px-2.5 py-1 rounded-lg bg-brand-teal/20 text-brand-teal border border-brand-teal/30 text-[10px] font-mono font-bold hover:bg-brand-teal hover:text-brand-dark transition-colors cursor-pointer"
+                  >
+                    Suggest New Passcodes
+                  </button>
+                </div>
+
+                {(['shreyas', 'lokesh', 'bhuvan'] as const).map((id) => (
+                  <div key={id} className="space-y-1">
+                    <label className="text-[10px] font-mono uppercase text-gray-400 block font-bold">
+                      {id === 'shreyas'
+                        ? 'Shreyas M. (shreyas / shreyas@scoders.com)'
+                        : id === 'lokesh'
+                          ? 'Lokesh A. (lokesh / lokesh@scoders.com)'
+                          : 'Bhuvan M. (bhuvan / bhuvan@scoders.com)'}
+                    </label>
+                    <input
+                      type="text"
+                      placeholder={`New passcode for ${id} (min 6 chars)`}
+                      value={credPasscodes[id]}
+                      onChange={(e) => setCredPasscodes((prev) => ({ ...prev, [id]: e.target.value }))}
+                      className="w-full bg-brand-dark/80 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white font-mono focus:outline-none focus:border-brand-teal"
+                    />
+                  </div>
+                ))}
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const text = [
+                        `Shreyas M. | ID: shreyas | Email: shreyas@scoders.com | Passcode: ${credPasscodes.shreyas || '(unchanged)'}`,
+                        `Lokesh A. | ID: lokesh | Email: lokesh@scoders.com | Passcode: ${credPasscodes.lokesh || '(unchanged)'}`,
+                        `Bhuvan M. | ID: bhuvan | Email: bhuvan@scoders.com | Passcode: ${credPasscodes.bhuvan || '(unchanged)'}`,
+                      ].join('\n');
+                      navigator.clipboard.writeText(text);
+                      setCredCopied(true);
+                      setTimeout(() => setCredCopied(false), 2000);
+                    }}
+                    className="text-xs font-mono text-brand-teal hover:text-white flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {credCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{credCopied ? 'Copied!' : 'Copy Passcodes'}</span>
+                  </button>
+                </div>
+
+                {credStatusMsg && (
+                  <p className={`text-xs font-mono p-3 rounded-xl border ${credStatusMsg.ok ? 'bg-brand-teal/10 border-brand-teal/30 text-brand-teal' : 'bg-red-500/10 border-red-500/20 text-red-300'}`}>
+                    {credStatusMsg.text}
+                  </p>
+                )}
+
+                <div className="flex gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCredentialsModal(false)}
+                    className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 text-xs font-mono uppercase cursor-pointer"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={credSubmitting}
+                    className="flex-1 py-2.5 rounded-xl bg-brand-teal hover:bg-white text-brand-dark font-display font-bold text-xs uppercase tracking-wider cursor-pointer disabled:opacity-50"
+                  >
+                    {credSubmitting ? 'Saving...' : 'Save Updated Passcodes'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

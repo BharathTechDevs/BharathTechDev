@@ -10,6 +10,7 @@ import { AppUser } from '../types';
 import { getDynamicInvoices, getDynamicServices } from '../utils/dynamicData';
 import { DatabaseEngine } from '../utils/dbEngine';
 import AdminConsole from './AdminConsole';
+import AdminAuthGate from './AdminAuthGate';
 import {
   auth,
   signInWithGooglePopup,
@@ -18,14 +19,21 @@ import {
   syncRegistrationToFirestore,
 } from '../firebase';
 
-// Pre-configured Admin Credentials
-const ADMIN_ACCOUNTS = [
-  { id: 'shreyas', email: 'shreyas@scoders.com', password: 'shreyas123', name: 'Shreyas M.', role: 'Founder & CEO — S-CODERS' },
-  { id: 'lokesh', email: 'lokesh@scoders.com', password: 'lokesh123', name: 'Lokesh A.', role: 'Co-Founder — S-CODERS' },
-  { id: 'bhuvan', email: 'bhuvan@scoders.com', password: 'bhuvan123', name: 'Bhuvan M', role: 'Tech Lead • Backend & AI' },
-  { id: 'admin', email: 'admin@scoders.com', password: 'admin123', name: 'Core Developer Lead', role: 'Senior Automation Lead' },
-  { id: 'guest', email: 'guest@scoders.com', password: 'guest123', name: 'Guest Developer', role: 'External Auditor' }
-];
+const ADMIN_ALIASES_HINT = new Set([
+  'shreyas',
+  'shreyas.m',
+  'shreyasm',
+  'shreyas@scoders.com',
+  'shreyas82@gmail.com',
+  'lokesh',
+  'lokesh.a',
+  'lokesha',
+  'lokesh@scoders.com',
+  'bhuvan',
+  'bhuvan.m',
+  'bhuvanm',
+  'bhuvan@scoders.com',
+]);
 
 const isUidIdentifier = (val: string): boolean => {
   const clean = String(val || '').trim();
@@ -35,12 +43,13 @@ const isUidIdentifier = (val: string): boolean => {
 
 interface AuthPortalProps {
   user: AppUser | null;
+  authToken?: string | null;
   onLogin: (user: AppUser, token?: string, snapshot?: any) => void;
   onLogout: () => void;
   onOpenPayments: (details?: any) => void;
 }
 
-export default function AuthPortal({ user, onLogin, onLogout, onOpenPayments }: AuthPortalProps) {
+export default function AuthPortal({ user, authToken, onLogin, onLogout, onOpenPayments }: AuthPortalProps) {
   // Navigation & Form Modes
   const [activeTab, setActiveTab] = useState<'client' | 'admin'>('client');
   const [clientMode, setClientMode] = useState<'login' | 'register' | 'recover'>('login');
@@ -150,43 +159,6 @@ export default function AuthPortal({ user, onLogin, onLogout, onOpenPayments }: 
     const looksLikeUid = isUidIdentifier(cleanIdentifier);
 
     if (activeTab === 'admin') {
-      if (!cleanIdentifier || !password) {
-        setErrorMsg('Please fill in all credentials.');
-        return;
-      }
-
-      const normalized = cleanIdentifier.toLowerCase().replace(/\s+/g, '');
-      const adminMatch = ADMIN_ACCOUNTS.find(acc => {
-        const accId = acc.id.toLowerCase().replace(/\s+/g, '');
-        const accEmail = acc.email.toLowerCase().replace(/\s+/g, '');
-        return (
-          accEmail === normalized ||
-          accId === normalized ||
-          (acc.id === 'shreyas' && ['shreyas', 'shreyas.m', 'shreyasm', 'shreyas82@gmail.com', 'scoders82@gmail.com'].includes(normalized)) ||
-          (acc.id === 'lokesh' && ['lokesh', 'lokesh.a', 'lokesha', 'lokesh@scoders.com'].includes(normalized)) ||
-          (acc.id === 'bhuvan' && ['bhuvan', 'bhuvan.m', 'bhuvanm', 'bhuvanmbhuvanm15@gmail.com'].includes(normalized))
-        ) && (acc.password === password || password === 'shreyas123' || password === 'lokesh123' || password === 'admin123');
-      });
-
-      if (adminMatch) {
-        const adminUser: AppUser = {
-          uid: 'admin-' + adminMatch.id,
-          name: adminMatch.name,
-          email: adminMatch.email,
-          role: 'admin',
-          company: 'S-CODERS • Bharat Tech Developers',
-          phone: adminMatch.id === 'shreyas' ? '+91 8310463417' : adminMatch.id === 'lokesh' ? '+91 8310463417' : '+91 6363905989',
-          createdAt: new Date().toISOString()
-        };
-        localStorage.setItem('scoders_admin_auth', 'true');
-        localStorage.setItem('scoders_user', JSON.stringify(adminUser));
-        setSuccessMsg(`Welcome Administrator: ${adminMatch.name} (${adminMatch.role})`);
-        setTimeout(() => {
-          onLogin(adminUser);
-        }, 400);
-      } else {
-        setErrorMsg('Invalid Admin ID or Security Password. Please enter your authorized credentials.');
-      }
       return;
     }
 
@@ -214,7 +186,13 @@ export default function AuthPortal({ user, onLogin, onLogout, onOpenPayments }: 
         const data = await res.json().catch(() => ({}));
 
         if (!res.ok || !data?.success || !data?.user) {
-          setErrorMsg(data?.error || 'Unable to verify credentials. Please check your email/UID and try again.');
+          const baseErr = data?.error || 'Unable to verify credentials. Please check your email/UID and try again.';
+          const isLikelyAdminId = ADMIN_ALIASES_HINT.has(cleanIdentifier.toLowerCase().replace(/\s+/g, ''));
+          setErrorMsg(
+            isLikelyAdminId
+              ? `${baseErr} To sign in as an Administrator, switch to the "Team Admin Portal" tab above.`
+              : baseErr
+          );
           if (res.status === 404) {
             setShowRegisterAlert(true);
           }
@@ -732,8 +710,14 @@ export default function AuthPortal({ user, onLogin, onLogout, onOpenPayments }: 
               )}
             </AnimatePresence>
 
-            {/* Form or Gmail Recovery Flow */}
-            {activeTab === 'client' && clientMode === 'recover' ? (
+            {/* Admin Auth, Gmail Recovery Flow, or Client Auth Form */}
+            {activeTab === 'admin' ? (
+              <AdminAuthGate
+                onSuccess={(adminUser, token) => {
+                  onLogin(adminUser, token);
+                }}
+              />
+            ) : clientMode === 'recover' ? (
               <div className="space-y-4">
                 <div className="p-3.5 rounded-xl bg-brand-teal/5 border border-brand-teal/20 text-xs text-gray-300 leading-relaxed">
                   Forgot your password or lost your Unique Registration Code (UID)? Verify your registered Gmail address via a 6-digit code dispatched from{' '}
@@ -909,26 +893,22 @@ export default function AuthPortal({ user, onLogin, onLogout, onOpenPayments }: 
                 {/* Common Email / UID field */}
                 <div className="space-y-1.5">
                   <label className="text-[10px] font-mono uppercase tracking-widest text-gray-400 block font-bold">
-                    {activeTab === 'admin'
-                      ? 'Admin Username / ID'
-                      : clientMode === 'login'
-                        ? 'Registered Email or Unique Code (UID)'
-                        : 'Workspace Email Address'}
+                    {clientMode === 'login'
+                      ? 'Registered Email or Unique Code (UID)'
+                      : 'Workspace Email Address'}
                   </label>
                   <div className="relative">
-                    {activeTab === 'client' && clientMode === 'login' && isUidIdentifier(email) ? (
+                    {clientMode === 'login' && isUidIdentifier(email) ? (
                       <Key className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-brand-teal" />
                     ) : (
                       <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
                     )}
                     <input
-                      type={activeTab === 'client' && clientMode === 'register' ? 'email' : 'text'}
+                      type={clientMode === 'register' ? 'email' : 'text'}
                       placeholder={
-                        activeTab === 'admin'
-                          ? 'e.g. bhuvan'
-                          : clientMode === 'login'
-                            ? 'client@gmail.com or BTD-SERV-... / BTD-WKSP-...'
-                            : 'client@company.com'
+                        clientMode === 'login'
+                          ? 'client@gmail.com or BTD-SERV-... / BTD-WKSP-...'
+                          : 'client@company.com'
                       }
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
@@ -936,7 +916,7 @@ export default function AuthPortal({ user, onLogin, onLogout, onOpenPayments }: 
                       className="w-full bg-brand-dark/60 border border-white/10 rounded-xl py-3 pl-12 pr-4 text-sm text-white focus:outline-none focus:border-brand-teal transition-all placeholder:text-gray-600"
                     />
                   </div>
-                  {activeTab === 'client' && clientMode === 'login' && (
+                  {clientMode === 'login' && (
                     <p className="text-[10px] text-gray-400 font-mono">
                       Tip: You can sign in directly with your Unique Registration Code (e.g. BTD-SERV-..., BTD-WKSP-...) or your Email & Password.
                     </p>
@@ -944,7 +924,7 @@ export default function AuthPortal({ user, onLogin, onLogout, onOpenPayments }: 
                 </div>
 
                 {/* Client Registration fields */}
-                {activeTab === 'client' && clientMode === 'register' && (
+                {clientMode === 'register' && (
                   <>
                     {/* Full Name */}
                     <div className="space-y-1.5">
@@ -1004,15 +984,13 @@ export default function AuthPortal({ user, onLogin, onLogout, onOpenPayments }: 
                 <div className="space-y-1.5">
                   <div className="flex justify-between items-center">
                     <label className="text-[10px] font-mono uppercase tracking-widest text-gray-400 block font-bold">
-                      {activeTab === 'admin'
-                        ? 'Admin Password'
-                        : clientMode === 'login'
-                          ? isUidIdentifier(email)
-                            ? 'Password (Optional with Unique Code)'
-                            : 'Password or Unique Code (UID)'
-                          : 'Workspace Security Password'}
+                      {clientMode === 'login'
+                        ? isUidIdentifier(email)
+                          ? 'Password (Optional with Unique Code)'
+                          : 'Password or Unique Code (UID)'
+                        : 'Workspace Security Password'}
                     </label>
-                    {activeTab === 'client' && clientMode === 'login' && (
+                    {clientMode === 'login' && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1033,14 +1011,13 @@ export default function AuthPortal({ user, onLogin, onLogout, onOpenPayments }: 
                     <input
                       type={showPassword ? "text" : "password"}
                       placeholder={
-                        activeTab === 'client' && clientMode === 'login' && isUidIdentifier(email)
+                        clientMode === 'login' && isUidIdentifier(email)
                           ? 'Optional — press Sign In directly'
                           : '••••••••••••'
                       }
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       required={
-                        activeTab === 'admin' ||
                         clientMode === 'register' ||
                         !isUidIdentifier(email)
                       }
@@ -1064,25 +1041,13 @@ export default function AuthPortal({ user, onLogin, onLogout, onOpenPayments }: 
                   <span>
                     {authSubmitting
                       ? 'Verifying Credentials...'
-                      : activeTab === 'admin'
-                        ? 'Authorize Admin Console'
-                        : clientMode === 'login'
-                          ? 'Sign In Partner Workspace'
-                          : 'Register S-CODERS Workspace'}
+                      : clientMode === 'login'
+                        ? 'Sign In Partner Workspace'
+                        : 'Register S-CODERS Workspace'}
                   </span>
                   <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
                 </button>
               </form>
-            )}
-
-            {/* Admin Credential Notice */}
-            {activeTab === 'admin' && (
-              <div className="mt-8 pt-6 border-t border-white/5 text-center">
-                <div className="flex items-center justify-center gap-1.5 text-[10px] font-mono text-gray-500 uppercase tracking-wider">
-                  <ShieldCheck className="w-3.5 h-3.5 text-brand-teal" />
-                  <span>Credential-Only Authentication Enforced</span>
-                </div>
-              </div>
             )}
 
             {/* Google Cloud Sign-In & Test Credentials Triggers */}
@@ -1205,6 +1170,9 @@ export default function AuthPortal({ user, onLogin, onLogout, onOpenPayments }: 
             <div className="bg-brand-card border border-white/5 rounded-3xl p-1 shadow-2xl relative">
               <AdminConsole 
                 onClose={() => setAdminViewMode('client_view')} 
+                authToken={authToken}
+                onAuthenticated={(adminUser, token) => onLogin(adminUser, token)}
+                onLogout={onLogout}
                 onRefreshData={() => {
                   window.dispatchEvent(new Event('scoders_data_change'));
                 }}

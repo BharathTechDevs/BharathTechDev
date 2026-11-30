@@ -186,6 +186,44 @@ export default function Workshops({ onBookWorkshop }: WorkshopsProps) {
   const [showEmailNotice, setShowEmailNotice] = useState(false);
   const [emailNoticeData, setEmailNoticeData] = useState<EmailNotificationData | null>(null);
 
+  // Explicit On-Demand Workshop Confirmation Resend States
+  const [resendingWkspEmail, setResendingWkspEmail] = useState(false);
+  const [wkspResendStatus, setWkspResendStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const handleResendWorkshopEmail = async (uid: string, targetEmail?: string) => {
+    if (!uid || uid === 'PASS-KEY' || resendingWkspEmail) return;
+    setResendingWkspEmail(true);
+    setWkspResendStatus(null);
+    try {
+      const cleanEmail = (targetEmail || '').trim().toLowerCase();
+      const res = await fetch('/api/registrations/resend-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uid,
+          email: cleanEmail || undefined,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      const delivered = Boolean(res.ok && json?.success && json?.realEmailDelivered === true);
+      if (!delivered) {
+        setWkspResendStatus({
+          ok: false,
+          msg: json?.error || 'Could not deliver confirmation email to your inbox. Please try again.',
+        });
+        return;
+      }
+      setWkspResendStatus({
+        ok: true,
+        msg: `Confirmation email delivered to ${json.to || cleanEmail} from scoders82@gmail.com!`,
+      });
+    } catch {
+      setWkspResendStatus({ ok: false, msg: 'Network error while resending confirmation email.' });
+    } finally {
+      setResendingWkspEmail(false);
+    }
+  };
+
   // Cancel Workshop Confirmation Pop-Up & Auto-Save States
   const [showCancelWorkshopConfirm, setShowCancelWorkshopConfirm] = useState(false);
   const [isCancellingWorkshop, setIsCancellingWorkshop] = useState(false);
@@ -1850,6 +1888,16 @@ export default function TenantDashboard() {
                             {copiedKey ? <Check className="w-3.5 h-3.5 text-brand-teal" /> : <Copy className="w-3.5 h-3.5" />}
                             <span>{copiedKey ? 'Copied' : 'Copy Key'}</span>
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => handleResendWorkshopEmail(activeRegInfo.key, activeRegInfo.email)}
+                            disabled={resendingWkspEmail}
+                            className="px-3 py-2 bg-white/10 hover:bg-brand-teal hover:text-brand-dark rounded-xl text-white transition-all cursor-pointer border border-white/15 flex items-center gap-1.5 text-xs font-mono font-bold disabled:opacity-50"
+                            title="Resend Workshop confirmation email from scoders82@gmail.com"
+                          >
+                            <Mail className={`w-3.5 h-3.5 ${resendingWkspEmail ? 'animate-pulse' : ''}`} />
+                            <span>{resendingWkspEmail ? 'Sending...' : 'Resend Email'}</span>
+                          </button>
                           <span className="px-3 py-2 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 rounded-xl font-mono text-[10px] uppercase font-bold flex items-center gap-1.5">
                             <ShieldCheck className="w-3.5 h-3.5" />
                             Pass Active
@@ -1877,6 +1925,25 @@ export default function TenantDashboard() {
                           )}
                         </div>
                       </div>
+
+                      {wkspResendStatus && (
+                        <div
+                          className={`px-4 py-2.5 rounded-xl border text-xs font-mono flex items-center justify-between gap-2 ${
+                            wkspResendStatus.ok
+                              ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                              : 'bg-red-500/15 border-red-500/35 text-red-300'
+                          }`}
+                        >
+                          <span>{wkspResendStatus.msg}</span>
+                          <button
+                            type="button"
+                            onClick={() => setWkspResendStatus(null)}
+                            className="text-gray-400 hover:text-white cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
 
                       <button
                         type="button"
@@ -2646,6 +2713,41 @@ export default function TenantDashboard() {
                       </div>
                     </div>
 
+                    {/* Resend Confirmation Email Row */}
+                    <div className="bg-white/5 border border-white/10 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-left">
+                      <div className="text-xs text-gray-300">
+                        <p className="font-semibold text-white">Need a fresh confirmation email?</p>
+                        <p className="text-[11px] text-gray-400">
+                          Re-send your workshop pass &amp; instructions from scoders82@gmail.com.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleResendWorkshopEmail(
+                            regSuccessKey,
+                            registeredKeys[activeWorkshop.id]?.email || regEmail
+                          )
+                        }
+                        disabled={resendingWkspEmail}
+                        className="px-4 py-2.5 bg-white/10 hover:bg-brand-teal hover:text-brand-dark border border-white/15 rounded-xl font-mono text-xs font-bold text-white flex items-center gap-2 cursor-pointer transition-all disabled:opacity-50 shrink-0"
+                      >
+                        <Mail className={`w-3.5 h-3.5 ${resendingWkspEmail ? 'animate-pulse' : ''}`} />
+                        <span>{resendingWkspEmail ? 'Sending Email...' : 'Resend Confirmation Email'}</span>
+                      </button>
+                    </div>
+                    {wkspResendStatus && (
+                      <div
+                        className={`p-3 rounded-xl border text-xs font-mono text-left ${
+                          wkspResendStatus.ok
+                            ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                            : 'bg-red-500/15 border-red-500/35 text-red-300'
+                        }`}
+                      >
+                        {wkspResendStatus.msg}
+                      </div>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => {
@@ -2971,7 +3073,19 @@ export default function TenantDashboard() {
                                 Schedule: <strong className="text-white">{activeWorkspaceWorkshop.date}</strong> ({activeWorkspaceWorkshop.startTime || '10:00 AM IST'}) • Location: <strong className="text-white">{activeWorkspaceWorkshop.location}</strong>
                               </span>
                             </div>
-                            <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              {wkspRegInfo?.key && wkspRegInfo.key !== 'PASS-KEY' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleResendWorkshopEmail(wkspRegInfo.key, wkspRegInfo.email)}
+                                  disabled={resendingWkspEmail}
+                                  className="px-3.5 py-1.5 bg-white/10 hover:bg-brand-teal hover:text-brand-dark border border-white/15 text-white font-mono font-bold text-xs uppercase tracking-wider rounded-xl transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                  title="Resend Workshop confirmation email from scoders82@gmail.com"
+                                >
+                                  <Mail className={`w-3.5 h-3.5 ${resendingWkspEmail ? 'animate-pulse' : ''}`} />
+                                  <span>{resendingWkspEmail ? 'Sending Email...' : 'Resend Email'}</span>
+                                </button>
+                              )}
                               <a
                                 href={workspaceWaGroup.href}
                                 target="_blank"
@@ -2998,6 +3112,25 @@ export default function TenantDashboard() {
                               )}
                             </div>
                           </div>
+
+                          {wkspResendStatus && (
+                            <div
+                              className={`px-4 py-2.5 rounded-xl border text-xs font-mono flex items-center justify-between gap-2 ${
+                                wkspResendStatus.ok
+                                  ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                                  : 'bg-red-500/15 border-red-500/35 text-red-300'
+                              }`}
+                            >
+                              <span>{wkspResendStatus.msg}</span>
+                              <button
+                                type="button"
+                                onClick={() => setWkspResendStatus(null)}
+                                className="text-gray-400 hover:text-white cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
 
                           {waGroupSavedToast && (
                             <div className="px-4 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-mono">
@@ -3069,6 +3202,19 @@ export default function TenantDashboard() {
         isOpen={showEmailNotice}
         onClose={() => setShowEmailNotice(false)}
         data={emailNoticeData}
+        onEmailStatusUpdate={(status) =>
+          setEmailNoticeData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  realEmailDelivered: status.realEmailDelivered,
+                  deliveryMode: status.deliveryMode,
+                  emailError: status.emailError,
+                  previewUrl: status.previewUrl || prev.previewUrl,
+                }
+              : prev
+          )
+        }
       />
 
       {/* Official Razorpay Gateway Modal */}

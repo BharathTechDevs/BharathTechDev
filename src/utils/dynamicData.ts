@@ -229,12 +229,20 @@ export function getEventTickets(): EventTicket[] {
 }
 
 export function saveEventTickets(tickets: EventTicket[]): void {
+  const seen = new Set<string>();
+  const deduped: EventTicket[] = [];
+  for (const t of Array.isArray(tickets) ? tickets : []) {
+    const code = String(t?.ticketCode || t?.id || '').trim().toUpperCase();
+    if (!code || seen.has(code)) continue;
+    seen.add(code);
+    deduped.push(t);
+  }
   try {
-    localStorage.setItem('scoders_event_tickets', JSON.stringify(tickets));
+    localStorage.setItem('scoders_event_tickets', JSON.stringify(deduped));
   } catch (e) {
     console.error('Error saving event tickets:', e);
   }
-  syncToBackend('scoders_event_tickets', tickets);
+  syncToBackend('scoders_event_tickets', deduped);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('scoders_db_change'));
     window.dispatchEvent(new Event('scoders_data_change'));

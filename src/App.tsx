@@ -351,7 +351,7 @@ export default function App() {
     return () => window.removeEventListener('scoders_auth_change', handleSyncAuth);
   }, []);
 
-  const handleLogin = (newUser: AppUser, token?: string, snapshot?: any) => {
+  const handleLogin = (newUser: AppUser, token?: string, snapshot?: any, targetView: AppView = 'portal') => {
     if (token) {
       setAuthToken(token);
     }
@@ -367,11 +367,12 @@ export default function App() {
     }
     window.dispatchEvent(new Event('scoders_auth_change'));
     window.dispatchEvent(new Event('scoders_sessions_change'));
-    setCurrentView('portal');
+    setCurrentView(targetView);
   };
 
   const handleLogout = () => {
     const tokenToInvalidate = authToken;
+    const wasAdmin = user?.role === 'admin';
     setAuthToken(null);
     setUser(null);
     localStorage.removeItem('scoders_user');
@@ -380,7 +381,7 @@ export default function App() {
     void signOutFirebase();
 
     if (tokenToInvalidate) {
-      fetch('/api/auth/client/logout', {
+      fetch(wasAdmin ? '/api/auth/admin/logout' : '/api/auth/client/logout', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${tokenToInvalidate}`,
@@ -762,7 +763,12 @@ export default function App() {
             >
               {/* Secure Developer Admin Panel Console */}
               <Suspense fallback={<ViewLoader />}>
-                <AdminConsole onClose={() => { setCurrentView('home'); window.scrollTo(0, 0); }} />
+                <AdminConsole 
+                  authToken={authToken}
+                  onAuthenticated={(adminUser, token) => handleLogin(adminUser, token, undefined, 'admin')}
+                  onLogout={handleLogout}
+                  onClose={() => { setCurrentView('home'); window.scrollTo(0, 0); }} 
+                />
               </Suspense>
             </motion.div>
           )}
@@ -808,7 +814,8 @@ export default function App() {
               <Suspense fallback={<ViewLoader />}>
                 <AuthPortal 
                   user={user} 
-                  onLogin={handleLogin} 
+                  authToken={authToken}
+                  onLogin={(loggedUser, token, snapshot) => handleLogin(loggedUser, token, snapshot, 'portal')} 
                   onLogout={handleLogout} 
                   onOpenPayments={(details) => {
                     setPrefilledPayment(details);

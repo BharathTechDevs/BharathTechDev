@@ -1145,9 +1145,9 @@ async function sendEmailNotification({
       secure: port === 465,
       requireTLS: port === 587,
       auth: { user, pass },
-      connectionTimeout: 4500,
-      greetingTimeout: 4500,
-      socketTimeout: 7500,
+      connectionTimeout: 8000,
+      greetingTimeout: 8000,
+      socketTimeout: 12000,
     });
     const info = await transporter.sendMail({
       from,
@@ -1157,6 +1157,11 @@ async function sendEmailNotification({
       text: plainText,
       html,
     });
+    const accepted = Array.isArray(info?.accepted) ? info.accepted.map((a: any) => String(a).toLowerCase()) : [];
+    const rejected = Array.isArray(info?.rejected) ? info.rejected.map((a: any) => String(a).toLowerCase()) : [];
+    if (rejected.length > 0 || accepted.length === 0) {
+      throw new Error(`Mail server rejected recipient ${to}${rejected.length ? ` (${rejected.join(", ")})` : ""}`);
+    }
     return info;
   };
 
@@ -3149,10 +3154,18 @@ Return ONLY valid JSON with this structure:
     verifiedAt?: string;
   }
 
+  interface ServerAdminCredentialRecord {
+    adminId: "shreyas" | "lokesh" | "bhuvan";
+    passwordHash: string;
+    updatedAt: string;
+    claimedVia?: "setup" | "otp_recovery" | "admin_rotation";
+  }
+
   interface AuthStoreData {
     accounts: ServerClientAccount[];
     sessions: ServerAuthSession[];
     recoveryOtps: ServerAuthRecoveryOtp[];
+    adminCredentials: Partial<Record<"shreyas" | "lokesh" | "bhuvan", ServerAdminCredentialRecord>>;
   }
 
   function atomicWriteJsonSync(filePath: string, data: any): void {
@@ -3183,6 +3196,12 @@ Return ONLY valid JSON with this structure:
     }
   }
 
+  function verifySecretConstantTime(candidate: string, expected: string): boolean {
+    const candDigest = crypto.createHash("sha256").update(String(candidate || "")).digest();
+    const expDigest = crypto.createHash("sha256").update(String(expected || "")).digest();
+    return crypto.timingSafeEqual(candDigest, expDigest);
+  }
+
   function getStoredAuthData(): AuthStoreData {
     try {
       if (fs.existsSync(authStoreFilePath)) {
@@ -3192,12 +3211,16 @@ Return ONLY valid JSON with this structure:
           accounts: Array.isArray(parsed?.accounts) ? parsed.accounts : [],
           sessions: Array.isArray(parsed?.sessions) ? parsed.sessions : [],
           recoveryOtps: Array.isArray(parsed?.recoveryOtps) ? parsed.recoveryOtps : [],
+          adminCredentials:
+            parsed?.adminCredentials && typeof parsed.adminCredentials === "object"
+              ? parsed.adminCredentials
+              : {},
         };
       }
     } catch (e) {
       console.error("Error reading auth store file:", e);
     }
-    return { accounts: [], sessions: [], recoveryOtps: [] };
+    return { accounts: [], sessions: [], recoveryOtps: [], adminCredentials: {} };
   }
 
   function saveStoredAuthData(data: AuthStoreData): void {
@@ -3209,6 +3232,10 @@ Return ONLY valid JSON with this structure:
           .filter((s) => Number(s?.expiresAtMs || 0) > nowMs)
           .slice(0, 1000),
         recoveryOtps: (Array.isArray(data.recoveryOtps) ? data.recoveryOtps : []).slice(0, 300),
+        adminCredentials:
+          data?.adminCredentials && typeof data.adminCredentials === "object"
+            ? data.adminCredentials
+            : {},
       };
       atomicWriteJsonSync(authStoreFilePath, cleaned);
     } catch (e) {
@@ -7053,7 +7080,7 @@ Return ONLY valid JSON with this structure:
 
       const emailRaceResult = await Promise.race([
         emailPromise,
-        new Promise<"TIMEOUT">((resolve) => setTimeout(() => resolve("TIMEOUT"), 7500)),
+        new Promise<"TIMEOUT">((resolve) => setTimeout(() => resolve("TIMEOUT"), 15000)),
       ]);
 
       if (emailRaceResult === "TIMEOUT") {
@@ -7240,10 +7267,10 @@ Return ONLY valid JSON with this structure:
       }
 
       const lastSentAt = resendCooldownMap.get(cleanUid) || 0;
-      if (Date.now() - lastSentAt < 15000) {
+      if (Date.now() - lastSentAt < 5000) {
         return res.status(429).json({
           success: false,
-          error: "A confirmation email was just sent for this code. Please check your inbox or wait a few seconds before retrying.",
+          error: "A confirmation email was just sent for this code. Please wait a few seconds before retrying.",
         });
       }
 
@@ -7278,7 +7305,10 @@ Return ONLY valid JSON with this structure:
         from: `"S-CODERS (Bharat Tech Developers)" <${OFFICIAL_SCODERS_EMAIL}>`,
         replyTo: OFFICIAL_SCODERS_EMAIL,
       });
-      resendCooldownMap.set(cleanUid, Date.now());
+      const acceptedByMailService = Boolean(emailRes.success && emailRes.realEmailDelivered);
+      if (acceptedByMailService) {
+        resendCooldownMap.set(cleanUid, Date.now());
+      }
 
       const uidRecords: RegistrationUidRecord[] = Array.isArray(appState["db_registration_uids"])
         ? [...appState["db_registration_uids"]]
@@ -7287,15 +7317,22 @@ Return ONLY valid JSON with this structure:
       if (recIdx >= 0) {
         uidRecords[recIdx] = {
           ...uidRecords[recIdx],
-          confirmationEmailSent: Boolean(emailRes.success) || uidRecords[recIdx].confirmationEmailSent,
-          confirmationEmailSentAt: emailRes.success ? new Date().toISOString() : uidRecords[recIdx].confirmationEmailSentAt,
-          realEmailDelivered: Boolean(emailRes.realEmailDelivered) || Boolean(uidRecords[recIdx].realEmailDelivered),
+          confirmationEmailSent: acceptedByMailService || Boolean(uidRecords[recIdx].confirmationEmailSent),
+          confirmationEmailSentAt: acceptedByMailService ? new Date().toISOString() : uidRecords[recIdx].confirmationEmailSentAt,
+          realEmailDelivered: acceptedByMailService || Boolean(uidRecords[recIdx].realEmailDelivered),
           deliveryMode: emailRes.deliveryMode,
           emailFrom: OFFICIAL_SCODERS_EMAIL,
           emailMessageId: emailRes.messageId || uidRecords[recIdx].emailMessageId,
         };
         appState["db_registration_uids"] = uidRecords;
       }
+
+      const failureReason = !acceptedByMailService
+        ? emailRes.error ||
+          (emailRes.deliveryMode === "ethereal" || emailRes.deliveryMode === "simulated"
+            ? "Live SMTP email delivery is unavailable or not configured on the mail server."
+            : "The email service could not accept this confirmation email. Please verify your email address and try again.")
+        : undefined;
 
       appendEmailDispatchLog(appState, {
         section: lookup.record.section,
@@ -7305,27 +7342,40 @@ Return ONLY valid JSON with this structure:
         uid: cleanUid,
         dedupeKey: `${lookup.record.section}:resend:${cleanUid}:${Date.now()}`,
         itemTitle: lookup.record.itemTitle,
-        status: emailRes.success ? "SENT" : "FAILED",
+        status: acceptedByMailService ? "SENT" : "FAILED",
         messageId: emailRes.messageId,
         previewUrl: emailRes.previewUrl,
         simulated: emailRes.simulated,
-        realEmailDelivered: emailRes.realEmailDelivered,
+        realEmailDelivered: acceptedByMailService,
         deliveryMode: emailRes.deliveryMode,
-        error: emailRes.error,
+        error: failureReason,
         detailsSummary: `Manual resend confirmation for ${cleanUid}`,
       });
       saveStoredAppState(appState);
 
+      if (!acceptedByMailService) {
+        return res.status(502).json({
+          success: false,
+          uid: cleanUid,
+          to: registeredEmail,
+          emailSent: false,
+          realEmailDelivered: false,
+          deliveryMode: emailRes.deliveryMode,
+          emailFrom: OFFICIAL_SCODERS_EMAIL,
+          previewUrl: emailRes.previewUrl,
+          error: failureReason,
+        });
+      }
+
       return res.json({
-        success: Boolean(emailRes.success),
+        success: true,
         uid: cleanUid,
         to: registeredEmail,
-        emailSent: Boolean(emailRes.success),
-        realEmailDelivered: Boolean(emailRes.realEmailDelivered),
+        emailSent: true,
+        realEmailDelivered: true,
         deliveryMode: emailRes.deliveryMode,
         emailFrom: OFFICIAL_SCODERS_EMAIL,
-        previewUrl: emailRes.previewUrl,
-        error: emailRes.error,
+        messageId: emailRes.messageId,
       });
     } catch (err: any) {
       console.error("Resend Email Error:", err);
@@ -8240,6 +8290,588 @@ Return ONLY valid JSON with this structure:
     } catch {
       return res.json({ success: true });
     }
+  });
+
+  // ============================================================================
+  // SERVER-AUTHORITATIVE 3-ADMIN AUTHENTICATION, FIRST-RUN CLAIM & OTP RECOVERY
+  // ============================================================================
+  type AdminId = "shreyas" | "lokesh" | "bhuvan";
+
+  interface CanonicalAdminProfile {
+    id: AdminId;
+    name: string;
+    email: string;
+    roleTitle: string;
+    phone: string;
+    envVar: "ADMIN_SHREYAS_PASSCODE" | "ADMIN_LOKESH_PASSCODE" | "ADMIN_BHUVAN_PASSCODE";
+    aliases: string[];
+  }
+
+  const CANONICAL_ADMINS: readonly CanonicalAdminProfile[] = [
+    {
+      id: "shreyas",
+      name: "Shreyas M.",
+      email: "shreyas@scoders.com",
+      roleTitle: "Founder & CEO — S-CODERS",
+      phone: "+91 8310463417",
+      envVar: "ADMIN_SHREYAS_PASSCODE",
+      aliases: [
+        "shreyas",
+        "shreyas.m",
+        "shreyasm",
+        "shreyas@scoders.com",
+        "shreyas82@gmail.com",
+        "scoders82@gmail.com",
+      ],
+    },
+    {
+      id: "lokesh",
+      name: "Lokesh A.",
+      email: "lokesh@scoders.com",
+      roleTitle: "Co-Founder — S-CODERS",
+      phone: "+91 8880901476",
+      envVar: "ADMIN_LOKESH_PASSCODE",
+      aliases: ["lokesh", "lokesh.a", "lokesha", "lokesh@scoders.com"],
+    },
+    {
+      id: "bhuvan",
+      name: "Bhuvan M.",
+      email: "bhuvan@scoders.com",
+      roleTitle: "Tech Lead • Backend & AI",
+      phone: "+91 6363905989",
+      envVar: "ADMIN_BHUVAN_PASSCODE",
+      aliases: [
+        "bhuvan",
+        "bhuvan.m",
+        "bhuvanm",
+        "bhuvan@scoders.com",
+        "bhuvanmbhuvanm15@gmail.com",
+      ],
+    },
+  ];
+
+  const AUTHORIZED_ADMIN_RECOVERY_EMAILS = new Set([
+    "scoders82@gmail.com",
+    "bhuvanmbhuvanm15@gmail.com",
+  ]);
+
+  function resolveCanonicalAdmin(rawIdentifier: string): CanonicalAdminProfile | null {
+    const normalized = String(rawIdentifier || "").trim().toLowerCase().replace(/\s+/g, "");
+    if (!normalized) return null;
+    return (
+      CANONICAL_ADMINS.find(
+        (admin) =>
+          admin.id === normalized ||
+          admin.email.toLowerCase() === normalized ||
+          admin.aliases.includes(normalized)
+      ) || null
+    );
+  }
+
+  function getAdminCredentialState(admin: CanonicalAdminProfile, authData: AuthStoreData) {
+    const envVal = String(process.env[admin.envVar] || "").trim();
+    const savedRec = authData.adminCredentials?.[admin.id];
+    const hasSavedHash = Boolean(savedRec?.passwordHash && savedRec.passwordHash.includes(":"));
+    const source: "env" | "claimed" | "unclaimed" = envVal
+      ? "env"
+      : hasSavedHash
+      ? "claimed"
+      : "unclaimed";
+    return {
+      envVal,
+      savedHash: savedRec?.passwordHash,
+      configured: source !== "unclaimed",
+      source,
+      updatedAt: savedRec?.updatedAt || null,
+    };
+  }
+
+  function sanitizeAdminUserForResponse(admin: CanonicalAdminProfile) {
+    return {
+      uid: `admin-${admin.id}`,
+      adminId: admin.id,
+      name: admin.name,
+      email: admin.email,
+      role: "admin" as const,
+      roleTitle: admin.roleTitle,
+      company: "S-CODERS • Bharat Tech Developers",
+      phone: admin.phone,
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  function issueAdminSessionToken(authData: AuthStoreData, admin: CanonicalAdminProfile): string {
+    const rawToken = `sc_adm_${crypto.randomBytes(32).toString("hex")}`;
+    const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+    const nowMs = Date.now();
+    authData.sessions.unshift({
+      tokenHash,
+      uid: `admin-${admin.id}`,
+      email: admin.email.toLowerCase(),
+      role: "admin",
+      expiresAtMs: nowMs + 12 * 60 * 60 * 1000,
+      createdAt: new Date(nowMs).toISOString(),
+    });
+    return rawToken;
+  }
+
+  function authenticateAdminBearerRequest(req: express.Request): CanonicalAdminProfile | null {
+    const authHeader = String(req.headers.authorization || "");
+    const rawToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    if (!rawToken) return null;
+    const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+    const authData = getStoredAuthData();
+    const session = authData.sessions.find(
+      (s) => s.tokenHash === tokenHash && s.role === "admin" && s.expiresAtMs > Date.now()
+    );
+    if (!session) return null;
+    const idFromUid = session.uid.replace(/^admin-/, "");
+    return resolveCanonicalAdmin(idFromUid) || resolveCanonicalAdmin(session.email);
+  }
+
+  // Status endpoint (non-secret metadata only)
+  app.get("/api/auth/admin/status", (_req, res) => {
+    const authData = getStoredAuthData();
+    const admins = CANONICAL_ADMINS.map((admin) => {
+      const state = getAdminCredentialState(admin, authData);
+      return {
+        id: admin.id,
+        name: admin.name,
+        roleTitle: admin.roleTitle,
+        email: admin.email,
+        aliases: admin.aliases,
+        configured: state.configured,
+        source: state.source,
+        updatedAt: state.updatedAt,
+      };
+    });
+    const needsInitialSetup = admins.some((a) => !a.configured);
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    return res.json({
+      success: true,
+      needsInitialSetup,
+      recoveryEmails: Array.from(AUTHORIZED_ADMIN_RECOVERY_EMAILS),
+      admins,
+    });
+  });
+
+  // One-time First-Run Admin Claim Route (locks itself once claimed or configured in process.env)
+  app.post("/api/auth/admin/setup", (req, res) => {
+    try {
+      const body = req.body || {};
+      const passcodesInput =
+        body.passcodes && typeof body.passcodes === "object" ? body.passcodes : {};
+      const requestedLoginAs = resolveCanonicalAdmin(String(body.loginAs || "bhuvan"));
+
+      const authData = getStoredAuthData();
+      const unclaimedAdmins = CANONICAL_ADMINS.filter(
+        (admin) => getAdminCredentialState(admin, authData).source === "unclaimed"
+      );
+
+      if (unclaimedAdmins.length === 0) {
+        return res.status(409).json({
+          success: false,
+          alreadyConfigured: true,
+          error:
+            "All 3 admin accounts are already configured. Sign in with your passcode or use Official Email OTP Recovery to reset credentials.",
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      const claimedIds: AdminId[] = [];
+      const nextCredentials = { ...(authData.adminCredentials || {}) };
+
+      for (const admin of unclaimedAdmins) {
+        const candidate = typeof passcodesInput[admin.id] === "string" ? passcodesInput[admin.id].trim() : "";
+        if (candidate.length < 6) {
+          return res.status(400).json({
+            success: false,
+            error: `Please provide a passcode of at least 6 characters for ${admin.name} (${admin.id}).`,
+          });
+        }
+        nextCredentials[admin.id] = {
+          adminId: admin.id,
+          passwordHash: hashPasswordScrypt(candidate),
+          updatedAt: nowIso,
+          claimedVia: "setup",
+        };
+        claimedIds.push(admin.id);
+      }
+
+      authData.adminCredentials = nextCredentials;
+      const loginTarget =
+        (requestedLoginAs && claimedIds.includes(requestedLoginAs.id) ? requestedLoginAs : null) ||
+        CANONICAL_ADMINS.find((a) => claimedIds.includes(a.id)) ||
+        CANONICAL_ADMINS[0];
+      const token = issueAdminSessionToken(authData, loginTarget);
+      saveStoredAuthData(authData);
+
+      res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+      return res.json({
+        success: true,
+        claimedAdmins: claimedIds,
+        user: sanitizeAdminUserForResponse(loginTarget),
+        token,
+      });
+    } catch (err: any) {
+      console.error("Admin Setup Error:", err);
+      return res.status(500).json({ success: false, error: "Failed to activate admin credentials." });
+    }
+  });
+
+  // Server-authoritative Admin Login (env passcode overrides claimed scrypt hash)
+  app.post("/api/auth/admin/login", (req, res) => {
+    try {
+      const { identifier, password } = req.body || {};
+      const cleanIdentifier = String(identifier || "").trim();
+      const cleanPassword = String(password || "");
+
+      if (!cleanIdentifier || !cleanPassword) {
+        return res.status(400).json({
+          success: false,
+          error: "Please enter your Admin ID / Email and Security Password.",
+        });
+      }
+
+      const admin = resolveCanonicalAdmin(cleanIdentifier);
+      if (!admin) {
+        return res.status(401).json({
+          success: false,
+          error:
+            "Unrecognized Admin ID. Use shreyas, lokesh, or bhuvan (or their authorized @scoders.com / executive email).",
+        });
+      }
+
+      const authData = getStoredAuthData();
+      const credState = getAdminCredentialState(admin, authData);
+
+      if (credState.source === "unclaimed") {
+        return res.status(403).json({
+          success: false,
+          needsSetup: true,
+          adminId: admin.id,
+          error: `Admin credentials for ${admin.name} are not set up yet. Complete the one-time Admin Setup to activate all 3 admin logins.`,
+        });
+      }
+
+      const verified =
+        credState.source === "env"
+          ? verifySecretConstantTime(cleanPassword, credState.envVal)
+          : verifyPasswordScrypt(cleanPassword, credState.savedHash);
+
+      if (!verified) {
+        return res.status(401).json({
+          success: false,
+          error: `Invalid security password for ${admin.name} (${admin.id}). Use OTP Recovery if you forgot your passcode.`,
+        });
+      }
+
+      const token = issueAdminSessionToken(authData, admin);
+      saveStoredAuthData(authData);
+
+      res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+      return res.json({
+        success: true,
+        source: credState.source,
+        user: sanitizeAdminUserForResponse(admin),
+        token,
+      });
+    } catch (err: any) {
+      console.error("Admin Login Error:", err);
+      return res.status(500).json({ success: false, error: "Failed to verify admin credentials." });
+    }
+  });
+
+  app.get("/api/auth/admin/me", (req, res) => {
+    const admin = authenticateAdminBearerRequest(req);
+    if (!admin) {
+      return res.status(401).json({ success: false, error: "Admin session missing or expired." });
+    }
+    return res.json({
+      success: true,
+      user: sanitizeAdminUserForResponse(admin),
+    });
+  });
+
+  app.post("/api/auth/admin/logout", (req, res) => {
+    try {
+      const authHeader = String(req.headers.authorization || "");
+      const rawToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      if (rawToken) {
+        const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+        const authData = getStoredAuthData();
+        authData.sessions = authData.sessions.filter((s) => s.tokenHash !== tokenHash);
+        saveStoredAuthData(authData);
+      }
+      return res.json({ success: true });
+    } catch {
+      return res.json({ success: true });
+    }
+  });
+
+  // Step 1 of Admin Credential Reset/Rotation: Send 6-digit OTP to authorized executive email
+  app.post("/api/auth/admin/recovery/request", async (req, res) => {
+    try {
+      const cleanEmail = String(req.body?.email || "").trim().toLowerCase();
+      if (!AUTHORIZED_ADMIN_RECOVERY_EMAILS.has(cleanEmail)) {
+        return res.status(403).json({
+          success: false,
+          error:
+            "Admin OTP recovery is restricted to authorized executive inboxes (scoders82@gmail.com or bhuvanmbhuvanm15@gmail.com).",
+        });
+      }
+
+      const otpCode = String(crypto.randomInt(100000, 999999));
+      const otpHash = crypto.createHash("sha256").update(`admin|${cleanEmail}|${otpCode}`).digest("hex");
+      const nowMs = Date.now();
+      const expiresAt = new Date(nowMs + 10 * 60 * 1000).toISOString();
+
+      const authData = getStoredAuthData();
+      const appState = getStoredAppState();
+
+      authData.recoveryOtps = [
+        {
+          email: cleanEmail,
+          section: "admin_recovery",
+          otpHash,
+          expiresAt,
+          expiresAtMs: nowMs + 10 * 60 * 1000,
+          attempts: 0,
+          used: false,
+          createdAt: new Date(nowMs).toISOString(),
+        },
+        ...authData.recoveryOtps.filter(
+          (o) => !(o.email === cleanEmail && o.section === "admin_recovery")
+        ),
+      ].slice(0, 300);
+      saveStoredAuthData(authData);
+
+      const emailRes = await sendEmailNotification({
+        to: cleanEmail,
+        subject: `🔐 S-CODERS Admin Credential Reset Code: ${otpCode}`,
+        html: getUidRecoveryOtpEmailHtml({
+          email: cleanEmail,
+          otpCode,
+          sectionLabel: "Team Admin Portal Credentials",
+        }),
+        from: `"S-CODERS (Bharat Tech Developers)" <${OFFICIAL_SCODERS_EMAIL}>`,
+        replyTo: OFFICIAL_SCODERS_EMAIL,
+      });
+
+      appendEmailDispatchLog(appState, {
+        section: "admin_recovery",
+        to: cleanEmail,
+        from: OFFICIAL_SCODERS_EMAIL,
+        subject: "S-CODERS Admin Credential Reset Code",
+        status: emailRes.success ? "SENT" : "FAILED",
+        messageId: emailRes.messageId,
+        previewUrl: emailRes.previewUrl,
+        simulated: emailRes.simulated,
+        realEmailDelivered: emailRes.realEmailDelivered,
+        deliveryMode: emailRes.deliveryMode,
+        error: emailRes.error,
+        detailsSummary: "6-digit OTP dispatched for Team Admin Portal credential reset.",
+      });
+      saveStoredAppState(appState);
+
+      if (!emailRes.success) {
+        return res.status(502).json({
+          success: false,
+          error: emailRes.error || `Unable to deliver admin reset code to ${cleanEmail}.`,
+        });
+      }
+
+      return res.json({
+        success: true,
+        message: `A 6-digit admin verification code was sent to ${cleanEmail} from ${OFFICIAL_SCODERS_EMAIL}.`,
+        expiresAt,
+        realEmailDelivered: Boolean(emailRes.realEmailDelivered),
+      });
+    } catch (err: any) {
+      console.error("Admin Recovery Request Error:", err);
+      return res.status(500).json({ success: false, error: "Failed to initiate admin OTP recovery." });
+    }
+  });
+
+  // Step 2 of Admin Credential Reset: Verify OTP and set new scrypt passcodes for selected or all 3 admins
+  app.post("/api/auth/admin/recovery/verify", (req, res) => {
+    try {
+      const body = req.body || {};
+      const cleanEmail = String(body.email || "").trim().toLowerCase();
+      const cleanOtp = String(body.otp || "").trim();
+      const passcodesInput = body.passcodes && typeof body.passcodes === "object" ? body.passcodes : {};
+
+      if (!AUTHORIZED_ADMIN_RECOVERY_EMAILS.has(cleanEmail) || !cleanOtp) {
+        return res.status(400).json({
+          success: false,
+          error: "Authorized recovery email and 6-digit OTP code are required.",
+        });
+      }
+
+      const authData = getStoredAuthData();
+      const otps = [...authData.recoveryOtps];
+      const otpIdx = otps.findIndex(
+        (o) => o.email === cleanEmail && o.section === "admin_recovery" && !o.used
+      );
+
+      if (otpIdx < 0) {
+        return res.status(400).json({
+          success: false,
+          error: "No pending admin reset code found. Please request a new code.",
+        });
+      }
+
+      const otpRecord = otps[otpIdx];
+      if (Date.now() > Number(otpRecord.expiresAtMs || 0)) {
+        otps[otpIdx] = { ...otpRecord, used: true };
+        authData.recoveryOtps = otps;
+        saveStoredAuthData(authData);
+        return res.status(410).json({
+          success: false,
+          error: "Verification code expired. Please request a fresh code.",
+        });
+      }
+
+      if (Number(otpRecord.attempts || 0) >= 5) {
+        return res.status(429).json({
+          success: false,
+          error: "Too many invalid attempts. Request a new admin reset code.",
+        });
+      }
+
+      const candidateHash = crypto
+        .createHash("sha256")
+        .update(`admin|${cleanEmail}|${cleanOtp}`)
+        .digest("hex");
+      if (candidateHash !== otpRecord.otpHash) {
+        otps[otpIdx] = { ...otpRecord, attempts: Number(otpRecord.attempts || 0) + 1 };
+        authData.recoveryOtps = otps;
+        saveStoredAuthData(authData);
+        return res.status(401).json({
+          success: false,
+          error: "Invalid verification code. Check your Gmail inbox and try again.",
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      const updatedIds: AdminId[] = [];
+      const blockedEnvIds: AdminId[] = [];
+      const nextCredentials = { ...(authData.adminCredentials || {}) };
+
+      for (const admin of CANONICAL_ADMINS) {
+        const candidate = typeof passcodesInput[admin.id] === "string" ? passcodesInput[admin.id].trim() : "";
+        if (!candidate) continue;
+        if (candidate.length < 6) {
+          return res.status(400).json({
+            success: false,
+            error: `New passcode for ${admin.name} must be at least 6 characters.`,
+          });
+        }
+        if (String(process.env[admin.envVar] || "").trim()) {
+          blockedEnvIds.push(admin.id);
+          continue;
+        }
+        nextCredentials[admin.id] = {
+          adminId: admin.id,
+          passwordHash: hashPasswordScrypt(candidate),
+          updatedAt: nowIso,
+          claimedVia: "otp_recovery",
+        };
+        updatedIds.push(admin.id);
+      }
+
+      if (updatedIds.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error:
+            blockedEnvIds.length > 0
+              ? `These admins use server environment passcodes (${blockedEnvIds.join(", ")}) which override local passcodes.`
+              : "Provide at least one new passcode (6+ characters) to update.",
+        });
+      }
+
+      otps[otpIdx] = { ...otpRecord, used: true, verifiedAt: nowIso };
+      authData.recoveryOtps = otps;
+      authData.adminCredentials = nextCredentials;
+
+      const loginTarget =
+        resolveCanonicalAdmin(String(body.loginAs || "")) ||
+        CANONICAL_ADMINS.find((a) => updatedIds.includes(a.id)) ||
+        CANONICAL_ADMINS[0];
+      const token = issueAdminSessionToken(authData, loginTarget);
+      saveStoredAuthData(authData);
+
+      return res.json({
+        success: true,
+        updatedAdmins: updatedIds,
+        blockedEnvAdmins: blockedEnvIds,
+        user: sanitizeAdminUserForResponse(loginTarget),
+        token,
+      });
+    } catch (err: any) {
+      console.error("Admin Recovery Verify Error:", err);
+      return res.status(500).json({ success: false, error: "Failed to reset admin credentials." });
+    }
+  });
+
+  // Authenticated Admin Passcode Rotation Route
+  app.post("/api/auth/admin/change-passcodes", (req, res) => {
+    const actingAdmin = authenticateAdminBearerRequest(req);
+    if (!actingAdmin) {
+      return res.status(401).json({
+        success: false,
+        error: "Active authenticated admin session required to update admin passcodes.",
+      });
+    }
+
+    const passcodesInput = req.body?.passcodes && typeof req.body.passcodes === "object" ? req.body.passcodes : {};
+    const authData = getStoredAuthData();
+    const nextCredentials = { ...(authData.adminCredentials || {}) };
+    const nowIso = new Date().toISOString();
+    const updatedIds: AdminId[] = [];
+    const blockedEnvIds: AdminId[] = [];
+
+    for (const admin of CANONICAL_ADMINS) {
+      const candidate = typeof passcodesInput[admin.id] === "string" ? passcodesInput[admin.id].trim() : "";
+      if (!candidate) continue;
+      if (candidate.length < 6) {
+        return res.status(400).json({
+          success: false,
+          error: `Passcode for ${admin.name} must be at least 6 characters.`,
+        });
+      }
+      if (String(process.env[admin.envVar] || "").trim()) {
+        blockedEnvIds.push(admin.id);
+        continue;
+      }
+      nextCredentials[admin.id] = {
+        adminId: admin.id,
+        passwordHash: hashPasswordScrypt(candidate),
+        updatedAt: nowIso,
+        claimedVia: "admin_rotation",
+      };
+      updatedIds.push(admin.id);
+    }
+
+    if (updatedIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        error:
+          blockedEnvIds.length > 0
+            ? `Passcodes for ${blockedEnvIds.join(", ")} are locked by server environment secrets.`
+            : "Enter at least one new passcode (minimum 6 characters) to update.",
+      });
+    }
+
+    authData.adminCredentials = nextCredentials;
+    saveStoredAuthData(authData);
+
+    return res.json({
+      success: true,
+      updatedBy: actingAdmin.id,
+      updatedAdmins: updatedIds,
+      blockedEnvAdmins: blockedEnvIds,
+    });
   });
 
   // Safe diagnostic endpoint exposing email transport readiness (NO secrets exposed)

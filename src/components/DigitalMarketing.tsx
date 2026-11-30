@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
-import { 
-  TrendingUp, Sparkles, Target, Users, Globe, Video, Mail, 
-  Search, BarChart3, Bot, ShieldCheck, CheckCircle2, ArrowRight, 
-  HelpCircle, Send, Copy, Check, Lock, Smartphone, Laptop, FileText,
-  DollarSign, Award, Layers, Zap, MessageCircle, Shield, RefreshCw, AlertCircle, Play, RotateCcw,
-  ExternalLink
+import React, { useState, useRef } from 'react';
+import {
+  TrendingUp, Sparkles, Users, Globe, Video, Mail,
+  Search, BarChart3, Bot, CheckCircle2, ArrowRight,
+  Copy, Check, Laptop, FileText,
+  Award, Shield, RefreshCw, AlertCircle, Play, RotateCcw,
+  ExternalLink, Upload, X, Paperclip
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { DatabaseEngine } from '../utils/dbEngine';
@@ -13,6 +13,328 @@ import { buildPublicShareUrl } from '../utils/shareUrl';
 
 interface DigitalMarketingProps {
   onNavigate?: (view: string) => void;
+}
+
+interface UploadedDmDocument {
+  id: string;
+  name: string;
+  size: number;
+  sizeLabel: string;
+  mimeType: string;
+  uploadedAt: string;
+  dataUrl?: string;
+  objectUrl?: string;
+}
+
+const formatFileBytes = (bytes: number): string => {
+  if (!bytes || bytes <= 0) return '0 KB';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+};
+
+const ALL_MARKETING_OBJECTIVES = [
+  'Increase brand awareness',
+  'Increase Instagram followers',
+  'Increase website traffic',
+  'Generate business leads',
+  'Increase product sales',
+  'Generate WhatsApp enquiries',
+  'Improve Google search rankings',
+  'Increase local customers',
+  'Promote a new product',
+  'Promote a new business',
+  'Improve customer engagement',
+  'Build a professional brand identity',
+  'Increase app downloads',
+  'Promote workshops, events or services',
+  'Improve customer retention',
+];
+
+const BRAND_IDENTITY_OPTIONS = [
+  'Professional and corporate',
+  'Modern and minimal',
+  'Luxury and premium',
+  'Creative and colourful',
+  'Youth-oriented',
+  'Technology-focused',
+  'Traditional and cultural',
+];
+
+const PREFERRED_PLATFORM_OPTIONS = [
+  'Instagram',
+  'Facebook',
+  'Google Ads',
+  'SEO / Google Search',
+  'YouTube',
+  'LinkedIn',
+  'WhatsApp Business',
+  'Email Marketing',
+  'Influencer Marketing',
+];
+
+const CONTENT_TYPE_OPTIONS = [
+  'Daily posts',
+  'Reels',
+  'Stories',
+  'YouTube Shorts',
+  'Educational content',
+  'Customer testimonials',
+  'Carousel infographics',
+  'Paid video ads',
+  'Blog / SEO articles',
+  'Email newsletters',
+];
+
+const createEmptyDmFormData = () => ({
+  // 1. Basic Client Information
+  clientName: '',
+  email: '',
+  phone: '',
+  whatsappNumber: '',
+  company: '',
+  designation: '',
+  clientLocation: '',
+  websiteUrl: '',
+
+  // 2. Business Information Q&A
+  businessType: '',
+  businessStage: '',
+  yearAndTeamSize: '',
+  coreOfferings: '',
+  businessDescription: '',
+  businessUsp: '',
+  currentMarketReach: '',
+  businessProfileDocs: [] as UploadedDmDocument[],
+
+  // 3. Digital Presence & Social Media Accounts
+  platformsUsed: [] as string[],
+  socialInstagram: '',
+  socialFacebook: '',
+  socialLinkedIn: '',
+  socialYouTube: '',
+  socialGoogleBusiness: '',
+  topCustomerPlatform: '',
+  followerCount: '',
+  publishesContentRegularly: '',
+  previouslyHiredAgency: '',
+  previousAgencyDetails: '',
+  runningPaidAds: '',
+  digitalPresenceDocs: [] as UploadedDmDocument[],
+
+  // 4. Marketing Objectives
+  selectedObjectives: [] as string[],
+  primaryObjective: '',
+  secondaryObjective: '',
+  expectedResults: '',
+  targetCompletionDate: '',
+  preferredPlatforms: [] as string[],
+
+  // 5. Target Audience Information
+  targetAgeGroup: '',
+  targetGender: '',
+  targetLocation: '',
+  targetCountry: '',
+  targetAudience: '',
+  customerIncomeRange: '',
+  customerInterests: '',
+  customerLanguage: '',
+  customerType: '',
+  idealCustomerDesc: '',
+  problemSolved: '',
+  whyChooseUs: '',
+  purchaseMotivation: '',
+
+  // 6. Branding & Creative Preferences + Asset Uploads
+  brandName: '',
+  brandTagline: '',
+  brandColors: '',
+  fontPreferences: '',
+  preferredDesignStyle: '',
+  brandIdentityType: '',
+  competitorReferences: '',
+  contentLanguage: '',
+  logoFiles: [] as UploadedDmDocument[],
+  brandGuidelinesFiles: [] as UploadedDmDocument[],
+  productImagesFiles: [] as UploadedDmDocument[],
+  companyPhotosFiles: [] as UploadedDmDocument[],
+  teamPhotosFiles: [] as UploadedDmDocument[],
+  promoVideosFiles: [] as UploadedDmDocument[],
+  promoVideosLink: '',
+  previousAdDesignsFiles: [] as UploadedDmDocument[],
+
+  // 7. Advertisement & Marketing Budget
+  budgetCategory: '',
+  monthlyBudget: '',
+  budgetSocialMedia: '',
+  budgetGoogleAds: '',
+  budgetMetaAds: '',
+  budgetInfluencer: '',
+  budgetContentProduction: '',
+  budgetSeo: '',
+  budgetOtherCampaigns: '',
+  preferredPackage: '',
+  campaignDuration: '',
+  expectedCpl: '',
+  expectedSalesTarget: '',
+  adSpendApprover: '',
+
+  // 8. Competitor Information
+  competitor1Name: '',
+  competitor1Website: '',
+  competitor1Instagram: '',
+  competitor1Facebook: '',
+  competitor1LinkedIn: '',
+  competitor1YouTube: '',
+  otherCompetitors: '',
+  competitorLikes: '',
+  competitorDislikes: '',
+  businessDifferentiator: '',
+  competitorDocsFiles: [] as UploadedDmDocument[],
+
+  // 9. Content & Communication Preferences
+  postingFrequency: '',
+  preferredCommChannel: '',
+  whatsappContact: '',
+  emailContact: '',
+  reportingFrequency: '',
+  selectedContentTypes: [] as string[],
+  contentCalendarDocsFiles: [] as UploadedDmDocument[],
+
+  // 10. Legal Permissions & Agreements
+  authorizedSignatoryName: '',
+  legalAuthDocsFiles: [] as UploadedDmDocument[],
+  permManageAccounts: false,
+  permPublishContent: false,
+  permUseAssets: false,
+  permBudgetApproval: false,
+  agreeServiceCharges: false,
+  agreePaymentTerms: false,
+  agreeOwnershipTerms: false,
+  agreePrivacyConsent: false,
+  agreeRefundPolicy: false,
+  agreeLegalClaims: false,
+});
+
+interface DocumentUploadFieldProps {
+  label: string;
+  hint: string;
+  accept: string;
+  multiple?: boolean;
+  files: UploadedDmDocument[];
+  onChange: (nextFiles: UploadedDmDocument[]) => void;
+}
+
+function DocumentUploadField({ label, hint, accept, multiple = false, files, onChange }: DocumentUploadFieldProps) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+
+    const processed: UploadedDmDocument[] = await Promise.all(
+      Array.from(fileList).map(async (file) => {
+        const isSmallInline = file.size <= 300 * 1024 && !file.type.startsWith('video/');
+        let dataUrl: string | undefined;
+        if (isSmallInline) {
+          dataUrl = await new Promise<string | undefined>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : undefined);
+            reader.onerror = () => resolve(undefined);
+            reader.readAsDataURL(file);
+          });
+        }
+        let objectUrl: string | undefined;
+        try {
+          if (file.type.startsWith('image/')) {
+            objectUrl = URL.createObjectURL(file);
+          }
+        } catch {}
+
+        return {
+          id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          name: file.name,
+          size: file.size,
+          sizeLabel: formatFileBytes(file.size),
+          mimeType: file.type || 'application/octet-stream',
+          uploadedAt: new Date().toISOString(),
+          dataUrl,
+          objectUrl,
+        };
+      })
+    );
+
+    if (multiple) {
+      onChange([...files, ...processed].slice(0, 12));
+    } else {
+      onChange(processed.slice(0, 1));
+    }
+    e.target.value = '';
+  };
+
+  return (
+    <div className="bg-brand-dark/70 border border-white/10 rounded-2xl p-4 space-y-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div>
+          <p className="text-xs font-mono text-gray-200 uppercase tracking-wider font-semibold">{label}</p>
+          <p className="text-[11px] text-gray-400 font-sans mt-0.5">{hint}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          className="px-3.5 py-2 bg-brand-teal/15 hover:bg-brand-teal/25 border border-brand-teal/40 text-brand-teal rounded-xl text-[11px] font-mono font-bold uppercase tracking-wider inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+        >
+          <Upload className="w-3.5 h-3.5" />
+          <span>{multiple ? 'Upload Files' : files.length > 0 ? 'Replace File' : 'Upload Document'}</span>
+        </button>
+        <input
+          ref={inputRef}
+          type="file"
+          accept={accept}
+          multiple={multiple}
+          onChange={handleFilesSelected}
+          className="hidden"
+        />
+      </div>
+
+      {files.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+          {files.map((f) => (
+            <div
+              key={f.id}
+              className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-brand-card/70 border border-brand-teal/25"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                {(f.objectUrl || (f.dataUrl && f.mimeType.startsWith('image/'))) ? (
+                  <img
+                    src={f.objectUrl || f.dataUrl}
+                    alt={f.name}
+                    className="w-9 h-9 rounded-lg object-cover border border-white/10 shrink-0"
+                  />
+                ) : (
+                  <div className="w-9 h-9 rounded-lg bg-brand-teal/10 border border-brand-teal/20 flex items-center justify-center text-brand-teal shrink-0">
+                    <Paperclip className="w-4 h-4" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <p className="text-xs text-white font-sans truncate">{f.name}</p>
+                  <p className="text-[10px] font-mono text-gray-400">{f.sizeLabel}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onChange(files.filter((item) => item.id !== f.id))}
+                className="p-1.5 text-gray-400 hover:text-red-400 rounded-lg hover:bg-white/5 transition-colors cursor-pointer shrink-0"
+                title="Remove uploaded file"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) {
@@ -98,71 +420,11 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
   } | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
-  const [formData, setFormData] = useState({
-    clientName: '',
-    email: '',
-    phone: '',
-    company: '',
-    designation: '',
-    businessType: 'B2B & B2C SaaS / Tech',
-    businessStage: 'Growth Stage Startup',
-    coreOfferings: '',
-    businessDescription: '',
-    platformsUsed: [] as string[],
-    topCustomerPlatform: 'Instagram',
-    followerCount: '1,000 - 5,000',
-    publishesContentRegularly: 'Yes, weekly',
-    previouslyHiredAgency: 'No',
-    runningPaidAds: 'Yes, Meta & Google',
-    primaryObjective: 'Generate business leads',
-    secondaryObjectives: [] as string[],
-    expectedResults: '25% monthly pipeline increase and 150+ qualified WhatsApp enquiries',
-    targetCompletionDate: '2026-12-31',
-    preferredPlatforms: ['Instagram', 'Google Ads', 'WhatsApp Business'],
-    targetAgeGroup: '22 - 45 years',
-    targetGender: 'All Genders (Unisex)',
-    targetLocation: 'Bengaluru, Mumbai, Delhi NCR & Tier-1 Cities',
-    targetCountry: 'India & Global Tech Hubs',
-    customerIncomeRange: '₹50,000 - ₹2,00,000+ monthly disposable',
-    customerInterests: 'Software Engineering, AI Automation, Startups, Cloud Infrastructure',
-    customerLanguage: 'English, Kannada, Hindi',
-    customerType: 'Tech Founders, Developers, Product Managers',
-    idealCustomerDesc: 'Early stage startup founders and busy engineering leaders seeking robust automation tools.',
-    problemSolved: 'Eliminates repetitive manual dev ops and manual lead tracking.',
-    whyChooseUs: 'Proprietary S-CODERS multi-agent workflows and guaranteed SLA.',
-    purchaseMotivation: 'Speed to market and proven ROI within 30 days.',
-    brandName: '',
-    brandTagline: '',
-    brandColors: 'Deep Dark Blue, Electric Cyan, Neon Teal',
-    fontPreferences: 'Inter / Plus Jakarta Sans & JetBrains Mono',
-    brandIdentityType: 'Modern and minimal',
-    competitorReferences: 'Stripe, Vercel, Linear',
-    contentLanguage: 'English & Regional Indian Languages',
-    budgetCategory: 'Growth Accelerator (₹50,000 - ₹1,50,000 / month)',
-    monthlyBudget: '75000',
-    campaignDuration: '6 Months Retainer',
-    competitor1Name: 'TechScale Labs',
-    competitor1Website: 'https://techscale.example.com',
-    businessDifferentiator: 'Live AI multi-agent integration and 24/7 dedicated support.',
-    postingFrequency: 'Daily Stories & 3 Reels / Week',
-    preferredCommChannel: 'WhatsApp & Email',
-    whatsappContact: '',
-    emailContact: '',
-    permManageAccounts: false,
-    permPublishContent: false,
-    permUseAssets: false,
-    permBudgetApproval: false,
-    agreeServiceCharges: false,
-    agreePaymentTerms: false,
-    agreeOwnershipTerms: false,
-    agreePrivacyConsent: false,
-    agreeRefundPolicy: false,
-    agreeLegalClaims: false
-  });
+  const [formData, setFormData] = useState(createEmptyDmFormData);
 
   const handleCheckboxToggle = (field: string, val: string) => {
     setFormData((prev: any) => {
-      const list = [...prev[field]];
+      const list = Array.isArray(prev[field]) ? [...prev[field]] : [];
       const index = list.indexOf(val);
       if (index > -1) {
         list.splice(index, 1);
@@ -180,16 +442,65 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
         return 'Please enter a valid Gmail / Email address so we can send your confirmation email.';
       }
-      if (!formData.phone.trim()) return 'Please enter your Phone / WhatsApp number.';
+      if (!formData.phone.trim()) return 'Please enter your Phone number.';
       if (!formData.company.trim()) return 'Please enter your Company / Brand Name.';
       if (!formData.designation.trim()) return 'Please enter your Designation.';
     }
     if (targetStep === 2) {
-      if (!formData.businessType.trim()) return 'Please enter your Business Type / Sector.';
-      if (!formData.businessStage.trim()) return 'Please enter your Business Stage.';
+      if (!formData.businessType.trim()) return 'Please enter your Business Type / Industry.';
+      if (!formData.businessStage.trim()) return 'Please select or enter your Business Stage.';
       if (!formData.coreOfferings.trim()) return 'Please describe your Core Offerings & Products.';
+      if (!formData.businessDescription.trim()) return 'Please describe what your company or brand does.';
+    }
+    if (targetStep === 3) {
+      if (formData.platformsUsed.length === 0) {
+        return 'Please select at least one social media platform option (or "None currently").';
+      }
+      if (!formData.publishesContentRegularly.trim()) {
+        return 'Please indicate whether you regularly publish content.';
+      }
+      if (!formData.previouslyHiredAgency.trim()) {
+        return 'Please indicate whether you have previously hired a digital marketing agency.';
+      }
+      if (!formData.runningPaidAds.trim()) {
+        return 'Please indicate whether you are currently running paid advertisements.';
+      }
+    }
+    if (targetStep === 4) {
+      if (!formData.primaryObjective.trim()) return 'Please select your Primary Marketing Objective.';
+      if (!formData.expectedResults.trim()) return 'Please enter your Expected Results.';
+      if (!formData.targetCompletionDate.trim()) return 'Please select your Target Completion Date.';
+    }
+    if (targetStep === 5) {
+      if (!formData.targetAgeGroup.trim()) return 'Please enter your Target Age Group.';
+      if (!formData.targetLocation.trim()) return 'Please enter your Target Location.';
+      if (!formData.targetCountry.trim()) return 'Please enter your Target Country.';
+      if (!formData.idealCustomerDesc.trim()) return 'Please answer: Who is your ideal customer?';
+      if (!formData.problemSolved.trim()) return 'Please answer: What problem does your product solve?';
+      if (!formData.whyChooseUs.trim()) return 'Please answer: Why should customers choose your business?';
+      if (!formData.purchaseMotivation.trim()) return 'Please answer: What motivates customers to purchase your product?';
+    }
+    if (targetStep === 6) {
+      if (!formData.brandName.trim()) return 'Please enter your Brand Name.';
+      if (!formData.brandIdentityType.trim()) return 'Please select what kind of brand identity you want.';
+    }
+    if (targetStep === 7) {
+      if (!formData.budgetCategory.trim()) return 'Please select a Budget Category.';
+      if (!formData.monthlyBudget.trim()) return 'Please enter your Monthly Marketing Budget.';
+      if (!formData.campaignDuration.trim()) return 'Please specify your Campaign Duration.';
+    }
+    if (targetStep === 8) {
+      if (!formData.competitor1Name.trim()) return 'Please provide at least one Competitor Name (or write N/A if none).';
+      if (!formData.businessDifferentiator.trim()) return 'Please explain what makes your business better than competitors.';
+    }
+    if (targetStep === 9) {
+      if (!formData.postingFrequency.trim()) return 'Please select or enter your Preferred Posting Frequency.';
+      if (!formData.preferredCommChannel.trim()) return 'Please select your Preferred Communication Channel.';
     }
     if (targetStep === 10) {
+      if (!formData.authorizedSignatoryName.trim()) {
+        return 'Please enter the Authorized Signatory Full Name.';
+      }
       const requiredKeys = [
         'permManageAccounts',
         'permPublishContent',
@@ -199,10 +510,12 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
         'agreePaymentTerms',
         'agreeOwnershipTerms',
         'agreePrivacyConsent',
+        'agreeRefundPolicy',
+        'agreeLegalClaims',
       ];
       const missing = requiredKeys.some((k) => !(formData as any)[k]);
       if (missing) {
-        return 'Please accept all permissions and DPDP Act compliance checkboxes before submitting.';
+        return 'Please accept all permissions, billing, and DPDP Act compliance checkboxes before submitting.';
       }
     }
     return null;
@@ -222,10 +535,13 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
     e.preventDefault();
     if (submitting) return;
 
-    const err1 = validateStep(1) || validateStep(2) || validateStep(10);
-    if (err1) {
-      setFormError(err1);
-      return;
+    for (let s = 1; s <= 10; s++) {
+      const err = validateStep(s);
+      if (err) {
+        setStep(s);
+        setFormError(err);
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -235,9 +551,28 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
     try {
       const cleanName = formData.clientName.trim();
       const cleanEmail = formData.email.trim().toLowerCase();
-      const cleanPhone = (formData.phone || formData.whatsappContact || '').trim();
+      const cleanPhone = (formData.phone || formData.whatsappNumber || formData.whatsappContact || '').trim();
       const cleanCompany = (formData.company || formData.brandName || 'S-CODERS Client').trim();
       const requirementsSummary = `Digital Marketing Strategy: ${formData.primaryObjective} | Offerings: ${formData.coreOfferings} | Budget: ₹${formData.monthlyBudget}/mo`;
+
+      const sanitizeDocsForPayload = (docs: UploadedDmDocument[]) =>
+        docs.map(({ objectUrl: _omit, ...rest }) => rest);
+
+      const sanitizedFormPayload = {
+        ...formData,
+        businessProfileDocs: sanitizeDocsForPayload(formData.businessProfileDocs),
+        digitalPresenceDocs: sanitizeDocsForPayload(formData.digitalPresenceDocs),
+        logoFiles: sanitizeDocsForPayload(formData.logoFiles),
+        brandGuidelinesFiles: sanitizeDocsForPayload(formData.brandGuidelinesFiles),
+        productImagesFiles: sanitizeDocsForPayload(formData.productImagesFiles),
+        companyPhotosFiles: sanitizeDocsForPayload(formData.companyPhotosFiles),
+        teamPhotosFiles: sanitizeDocsForPayload(formData.teamPhotosFiles),
+        promoVideosFiles: sanitizeDocsForPayload(formData.promoVideosFiles),
+        previousAdDesignsFiles: sanitizeDocsForPayload(formData.previousAdDesignsFiles),
+        competitorDocsFiles: sanitizeDocsForPayload(formData.competitorDocsFiles),
+        contentCalendarDocsFiles: sanitizeDocsForPayload(formData.contentCalendarDocsFiles),
+        legalAuthDocsFiles: sanitizeDocsForPayload(formData.legalAuthDocsFiles),
+      };
 
       const regRes = await fetch('/api/registrations/register-and-notify', {
         method: 'POST',
@@ -256,7 +591,7 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
             notes: requirementsSummary,
             budget: `₹${formData.monthlyBudget}/mo`,
             timeline: formData.campaignDuration,
-            digitalMarketingForm: formData,
+            digitalMarketingForm: sanitizedFormPayload,
           },
           actionUrl: buildPublicShareUrl('/?view=digital-marketing'),
         }),
@@ -1184,6 +1519,7 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
                       setSuccessResult(null);
                       setFormError(null);
                       setResendDmStatus(null);
+                      setFormData(createEmptyDmFormData());
                       setStep(1);
                     }}
                     className="px-6 py-2.5 bg-brand-card border border-white/10 rounded-xl text-xs font-mono text-gray-300 hover:text-white cursor-pointer"
@@ -1203,63 +1539,112 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
             ) : (
               <form onSubmit={handleFormSubmit} className="bg-brand-card/60 border border-white/10 rounded-3xl p-6 sm:p-10 backdrop-blur-md shadow-2xl space-y-8">
                 
-                {/* Step Progress Header */}
-                <div className="flex items-center justify-between border-b border-white/10 pb-4">
-                  <div>
-                    <span className="text-xs font-mono text-brand-teal uppercase tracking-widest font-bold">Step {step} of 10</span>
-                    <h3 className="text-xl font-display font-bold text-white mt-1">
-                      {step === 1 && '1. Basic Client Information'}
-                      {step === 2 && '2. Business Information Q&A'}
-                      {step === 3 && '3. Digital Presence & Social Media'}
-                      {step === 4 && '4. Marketing Objectives'}
-                      {step === 5 && '5. Target Audience Information'}
-                      {step === 6 && '6. Branding & Creative Preferences'}
-                      {step === 7 && '7. Advertisement & Marketing Budget'}
-                      {step === 8 && '8. Competitor Information'}
-                      {step === 9 && '9. Content & Communication Preferences'}
-                      {step === 10 && '10. Legal Permissions & Agreements'}
-                    </h3>
+                {/* Step Progress Header & Step Bar */}
+                <div className="space-y-4 border-b border-white/10 pb-5">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-xs font-mono text-brand-teal uppercase tracking-widest font-bold">Step {step} of 10</span>
+                      <h3 className="text-xl font-display font-bold text-white mt-1">
+                        {step === 1 && '1. Basic Client Information'}
+                        {step === 2 && '2. Business Information Q&A'}
+                        {step === 3 && '3. Digital Presence & Social Media'}
+                        {step === 4 && '4. Marketing Objectives'}
+                        {step === 5 && '5. Target Audience Information'}
+                        {step === 6 && '6. Branding, Creative Preferences & Document Uploads'}
+                        {step === 7 && '7. Advertisement & Marketing Budget'}
+                        {step === 8 && '8. Competitor Information'}
+                        {step === 9 && '9. Content & Communication Preferences'}
+                        {step === 10 && '10. Legal Permissions, Authorization & Agreements'}
+                      </h3>
+                    </div>
+                    <div className="text-xs font-mono text-brand-teal bg-brand-teal/10 px-3 py-1 rounded-full border border-brand-teal/30">
+                      {Math.round((step / 10) * 100)}% Complete
+                    </div>
                   </div>
-                  <div className="text-xs font-mono text-brand-teal bg-brand-teal/10 px-3 py-1 rounded-full border border-brand-teal/30">
-                    {Math.round((step / 10) * 100)}% Complete
+                  <div className="w-full h-2 bg-brand-dark rounded-full overflow-hidden border border-white/10">
+                    <div
+                      className="h-full bg-gradient-to-r from-brand-teal to-blue-500 transition-all duration-300"
+                      style={{ width: `${Math.round((step / 10) * 100)}%` }}
+                    />
+                  </div>
+                  <div className="grid grid-cols-10 gap-1.5">
+                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => (
+                      <button
+                        key={num}
+                        type="button"
+                        onClick={() => {
+                          if (num <= step) {
+                            setFormError(null);
+                            setStep(num);
+                          }
+                        }}
+                        disabled={num > step}
+                        className={`py-1 rounded-lg text-[10px] font-mono transition-colors ${
+                          num === step
+                            ? 'bg-brand-teal text-brand-dark font-bold'
+                            : num < step
+                            ? 'bg-brand-teal/20 text-brand-teal hover:bg-brand-teal/30 cursor-pointer'
+                            : 'bg-brand-dark/70 text-gray-600 cursor-not-allowed'
+                        }`}
+                      >
+                        {num}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
                 {/* Step 1: Basic Client Information */}
                 {step === 1 && (
                   <div className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Full Name *</label>
-                      <input
-                        type="text"
-                        required
-                        value={formData.clientName}
-                        onChange={(e) => setFormData({ ...formData, clientName: e.target.value })}
-                        placeholder="e.g. Shreyas M."
-                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
-                      />
+                    <p className="text-xs text-gray-400 font-sans">
+                      Enter your personal and primary business contact details. All fields start blank so only your verified information is recorded.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Full Name *</label>
+                        <input
+                          type="text"
+                          required
+                          value={formData.clientName}
+                          onChange={(e) => setFormData({ ...formData, clientName: e.target.value })}
+                          placeholder="Enter your full name"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Registered Gmail / Email Address *</label>
+                        <input
+                          type="email"
+                          required
+                          value={formData.email}
+                          onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                          placeholder="Enter your email address"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Registered Gmail Address *</label>
-                      <input
-                        type="email"
-                        required
-                        value={formData.email}
-                        onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                        placeholder="client@scoders.dev"
-                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Phone / WhatsApp Number *</label>
-                      <input
-                        type="text"
-                        required
-                        value={formData.phone}
-                        onChange={(e) => setFormData({ ...formData, phone: e.target.value, whatsappContact: e.target.value })}
-                        placeholder="+91 8310463417"
-                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Phone Number *</label>
+                        <input
+                          type="tel"
+                          required
+                          value={formData.phone}
+                          onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                          placeholder="Enter phone number with country code"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">WhatsApp Number</label>
+                        <input
+                          type="tel"
+                          value={formData.whatsappNumber}
+                          onChange={(e) => setFormData({ ...formData, whatsappNumber: e.target.value })}
+                          placeholder="Enter WhatsApp number (if different)"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
@@ -1268,19 +1653,41 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
                           type="text"
                           required
                           value={formData.company}
-                          onChange={(e) => setFormData({ ...formData, company: e.target.value, brandName: e.target.value })}
-                          placeholder="S-CODERS Tech"
+                          onChange={(e) => setFormData({ ...formData, company: e.target.value })}
+                          placeholder="Enter your company or brand name"
                           className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Designation *</label>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Designation / Role *</label>
                         <input
                           type="text"
                           required
                           value={formData.designation}
                           onChange={(e) => setFormData({ ...formData, designation: e.target.value })}
-                          placeholder="Founder & CEO"
+                          placeholder="e.g. Founder, Marketing Head, Owner"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">City, State &amp; Country</label>
+                        <input
+                          type="text"
+                          value={formData.clientLocation}
+                          onChange={(e) => setFormData({ ...formData, clientLocation: e.target.value })}
+                          placeholder="e.g. Bengaluru, Karnataka, India"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Business Website URL</label>
+                        <input
+                          type="url"
+                          value={formData.websiteUrl}
+                          onChange={(e) => setFormData({ ...formData, websiteUrl: e.target.value })}
+                          placeholder="https://yourwebsite.com (optional)"
                           className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
                         />
                       </div>
@@ -1288,142 +1695,324 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
                   </div>
                 )}
 
-                {/* Step 2: Business Information */}
+                {/* Step 2: Business Information (Interactive Click-to-Answer Q&A + Upload) */}
                 {step === 2 && (
                   <div className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Business Type / Sector *</label>
+                    <p className="text-xs text-gray-400 font-sans">
+                      Click any business question below to enter your own company and brand information.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <label className="block bg-brand-dark/50 border border-white/10 hover:border-brand-teal/40 rounded-2xl p-4 cursor-text transition-colors">
+                        <span className="block text-xs font-mono text-brand-teal uppercase tracking-wider mb-2">Q1. What is your Business Type / Industry? *</span>
+                        <input
+                          type="text"
+                          required
+                          value={formData.businessType}
+                          onChange={(e) => setFormData({ ...formData, businessType: e.target.value })}
+                          placeholder="Type your industry or business category"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-2.5 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </label>
+                      <label className="block bg-brand-dark/50 border border-white/10 hover:border-brand-teal/40 rounded-2xl p-4 cursor-text transition-colors">
+                        <span className="block text-xs font-mono text-brand-teal uppercase tracking-wider mb-2">Q2. What stage is your business currently in? *</span>
+                        <select
+                          required
+                          value={formData.businessStage}
+                          onChange={(e) => setFormData({ ...formData, businessStage: e.target.value })}
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-2.5 text-white focus:border-brand-teal outline-none text-sm"
+                        >
+                          <option value="">-- Select your business stage --</option>
+                          <option value="New Launch / Pre-Launch">New Launch / Pre-Launch</option>
+                          <option value="Early Stage Startup (0-2 Years)">Early Stage Startup (0-2 Years)</option>
+                          <option value="Growth Stage Business">Growth Stage Business</option>
+                          <option value="Established Enterprise / Brand">Established Enterprise / Brand</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <label className="block bg-brand-dark/50 border border-white/10 hover:border-brand-teal/40 rounded-2xl p-4 cursor-text transition-colors">
+                      <span className="block text-xs font-mono text-brand-teal uppercase tracking-wider mb-2">Q3. Year Established &amp; Team Size</span>
                       <input
                         type="text"
-                        required
-                        value={formData.businessType}
-                        onChange={(e) => setFormData({ ...formData, businessType: e.target.value })}
-                        placeholder="e.g. B2B SaaS / AI Automation Agency"
-                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        value={formData.yearAndTeamSize}
+                        onChange={(e) => setFormData({ ...formData, yearAndTeamSize: e.target.value })}
+                        placeholder="e.g. Founded in 2023, 12 employees"
+                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-2.5 text-white focus:border-brand-teal outline-none text-sm"
                       />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Business Stage *</label>
-                      <input
-                        type="text"
-                        required
-                        value={formData.businessStage}
-                        onChange={(e) => setFormData({ ...formData, businessStage: e.target.value })}
-                        placeholder="e.g. Early Stage Startup / Growth Stage"
-                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Core Offerings & Products *</label>
+                    </label>
+
+                    <label className="block bg-brand-dark/50 border border-white/10 hover:border-brand-teal/40 rounded-2xl p-4 cursor-text transition-colors">
+                      <span className="block text-xs font-mono text-brand-teal uppercase tracking-wider mb-2">Q4. What are your Core Offerings, Products or Services? *</span>
                       <textarea
                         rows={3}
                         required
                         value={formData.coreOfferings}
                         onChange={(e) => setFormData({ ...formData, coreOfferings: e.target.value })}
-                        placeholder="List your core products, services, or software solutions..."
-                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm resize-none"
+                        placeholder="Click and type your main products or services..."
+                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-2.5 text-white focus:border-brand-teal outline-none text-sm resize-none"
                       />
+                    </label>
+
+                    <label className="block bg-brand-dark/50 border border-white/10 hover:border-brand-teal/40 rounded-2xl p-4 cursor-text transition-colors">
+                      <span className="block text-xs font-mono text-brand-teal uppercase tracking-wider mb-2">Q5. Describe your Company or Brand in Detail *</span>
+                      <textarea
+                        rows={3}
+                        required
+                        value={formData.businessDescription}
+                        onChange={(e) => setFormData({ ...formData, businessDescription: e.target.value })}
+                        placeholder="Click and describe your company mission, story, and how your business operates..."
+                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-2.5 text-white focus:border-brand-teal outline-none text-sm resize-none"
+                      />
+                    </label>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <label className="block bg-brand-dark/50 border border-white/10 hover:border-brand-teal/40 rounded-2xl p-4 cursor-text transition-colors">
+                        <span className="block text-xs font-mono text-brand-teal uppercase tracking-wider mb-2">Q6. What is your Unique Selling Proposition (USP)?</span>
+                        <input
+                          type="text"
+                          value={formData.businessUsp}
+                          onChange={(e) => setFormData({ ...formData, businessUsp: e.target.value })}
+                          placeholder="What makes your offering unique?"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-2.5 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </label>
+                      <label className="block bg-brand-dark/50 border border-white/10 hover:border-brand-teal/40 rounded-2xl p-4 cursor-text transition-colors">
+                        <span className="block text-xs font-mono text-brand-teal uppercase tracking-wider mb-2">Q7. Current Customers &amp; Service Areas</span>
+                        <input
+                          type="text"
+                          value={formData.currentMarketReach}
+                          onChange={(e) => setFormData({ ...formData, currentMarketReach: e.target.value })}
+                          placeholder="Where do you currently sell or serve?"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-2.5 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </label>
                     </div>
+
+                    <DocumentUploadField
+                      label="Upload Company Profile / Business Brochure / Registration Document (Optional)"
+                      hint="Accepted: PDF, DOC, DOCX, PNG, JPG"
+                      accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
+                      multiple
+                      files={formData.businessProfileDocs}
+                      onChange={(nextFiles) => setFormData({ ...formData, businessProfileDocs: nextFiles })}
+                    />
                   </div>
                 )}
 
-                {/* Step 3: Digital Presence & Social Media */}
+                {/* Step 3: Digital Presence & Social Media Accounts */}
                 {step === 3 && (
                   <div className="space-y-4">
-                    <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-2">Which social media platforms are you currently using? (Select all)</label>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                      {['Instagram', 'Facebook', 'LinkedIn', 'YouTube', 'Twitter / X', 'WhatsApp Business'].map(plat => (
-                        <button
-                          type="button"
-                          key={plat}
-                          onClick={() => handleCheckboxToggle('platformsUsed', plat)}
-                          className={`p-3 rounded-xl border text-xs font-mono text-left transition-all cursor-pointer ${
-                            formData.platformsUsed.includes(plat)
-                              ? 'bg-brand-teal/20 border-brand-teal text-white font-bold'
-                              : 'bg-brand-dark border-white/10 text-gray-400 hover:text-white'
-                          }`}
-                        >
-                          {plat} {formData.platformsUsed.includes(plat) && '✓'}
-                        </button>
-                      ))}
+                    <div>
+                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-2">
+                        Which social media platforms are you currently using? * (Select all that apply)
+                      </label>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        {['Instagram', 'Facebook', 'LinkedIn', 'YouTube', 'Twitter / X', 'WhatsApp Business', 'Google Business Profile', 'Pinterest', 'None currently'].map(plat => (
+                          <button
+                            type="button"
+                            key={plat}
+                            onClick={() => handleCheckboxToggle('platformsUsed', plat)}
+                            className={`p-3 rounded-xl border text-xs font-mono text-left transition-all cursor-pointer ${
+                              formData.platformsUsed.includes(plat)
+                                ? 'bg-brand-teal/20 border-brand-teal text-white font-bold'
+                                : 'bg-brand-dark border-white/10 text-gray-400 hover:text-white'
+                            }`}
+                          >
+                            {plat} {formData.platformsUsed.includes(plat) && '✓'}
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
-                    <div className="pt-2">
-                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Which platform generates the most customers?</label>
+                    <div className="bg-brand-dark/50 border border-white/10 rounded-2xl p-4 space-y-3">
+                      <p className="text-xs font-mono text-brand-teal uppercase tracking-wider">Existing Social Media Account Links / Handles (Optional)</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <input
+                          type="text"
+                          value={formData.socialInstagram}
+                          onChange={(e) => setFormData({ ...formData, socialInstagram: e.target.value })}
+                          placeholder="Instagram page URL or @handle"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-3.5 py-2.5 text-white focus:border-brand-teal outline-none text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={formData.socialFacebook}
+                          onChange={(e) => setFormData({ ...formData, socialFacebook: e.target.value })}
+                          placeholder="Facebook page URL"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-3.5 py-2.5 text-white focus:border-brand-teal outline-none text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={formData.socialLinkedIn}
+                          onChange={(e) => setFormData({ ...formData, socialLinkedIn: e.target.value })}
+                          placeholder="LinkedIn company page URL"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-3.5 py-2.5 text-white focus:border-brand-teal outline-none text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={formData.socialYouTube}
+                          onChange={(e) => setFormData({ ...formData, socialYouTube: e.target.value })}
+                          placeholder="YouTube channel URL"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-3.5 py-2.5 text-white focus:border-brand-teal outline-none text-xs"
+                        />
+                      </div>
                       <input
                         type="text"
-                        value={formData.topCustomerPlatform}
-                        onChange={(e) => setFormData({ ...formData, topCustomerPlatform: e.target.value })}
-                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        value={formData.socialGoogleBusiness}
+                        onChange={(e) => setFormData({ ...formData, socialGoogleBusiness: e.target.value })}
+                        placeholder="Google Business Profile / Maps link"
+                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-3.5 py-2.5 text-white focus:border-brand-teal outline-none text-xs"
                       />
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Which platform generates the most customers?</label>
+                        <input
+                          type="text"
+                          value={formData.topCustomerPlatform}
+                          onChange={(e) => setFormData({ ...formData, topCustomerPlatform: e.target.value })}
+                          placeholder="e.g. Instagram, Google Search, Word of mouth, None yet"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
                       <div>
                         <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">How many followers do you currently have?</label>
                         <input
                           type="text"
                           value={formData.followerCount}
                           onChange={(e) => setFormData({ ...formData, followerCount: e.target.value })}
-                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Are you currently running paid advertisements?</label>
-                        <input
-                          type="text"
-                          value={formData.runningPaidAds}
-                          onChange={(e) => setFormData({ ...formData, runningPaidAds: e.target.value })}
+                          placeholder="e.g. 0, 500, 10,000+"
                           className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
                         />
                       </div>
                     </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Do you regularly publish content? *</label>
+                        <select
+                          required
+                          value={formData.publishesContentRegularly}
+                          onChange={(e) => setFormData({ ...formData, publishesContentRegularly: e.target.value })}
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-3.5 py-3 text-white focus:border-brand-teal outline-none text-xs"
+                        >
+                          <option value="">-- Select option --</option>
+                          <option value="Yes, daily">Yes, daily</option>
+                          <option value="Yes, weekly">Yes, weekly</option>
+                          <option value="Occasionally">Occasionally</option>
+                          <option value="Rarely">Rarely</option>
+                          <option value="No">No</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Previously hired a digital marketing agency? *</label>
+                        <select
+                          required
+                          value={formData.previouslyHiredAgency}
+                          onChange={(e) => setFormData({ ...formData, previouslyHiredAgency: e.target.value })}
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-3.5 py-3 text-white focus:border-brand-teal outline-none text-xs"
+                        >
+                          <option value="">-- Select option --</option>
+                          <option value="No">No</option>
+                          <option value="Yes, currently working with one">Yes, currently working with one</option>
+                          <option value="Yes, in the past">Yes, in the past</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Are you currently running paid ads? *</label>
+                        <select
+                          required
+                          value={formData.runningPaidAds}
+                          onChange={(e) => setFormData({ ...formData, runningPaidAds: e.target.value })}
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-3.5 py-3 text-white focus:border-brand-teal outline-none text-xs"
+                        >
+                          <option value="">-- Select option --</option>
+                          <option value="No">No</option>
+                          <option value="Yes, Meta Ads (Instagram / Facebook)">Yes, Meta Ads</option>
+                          <option value="Yes, Google Ads">Yes, Google Ads</option>
+                          <option value="Yes, Meta & Google Ads">Yes, Meta &amp; Google Ads</option>
+                          <option value="Ran ads previously">Ran ads previously</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {formData.previouslyHiredAgency.startsWith('Yes') && (
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Previous Agency Experience / Feedback (Optional)</label>
+                        <input
+                          type="text"
+                          value={formData.previousAgencyDetails}
+                          onChange={(e) => setFormData({ ...formData, previousAgencyDetails: e.target.value })}
+                          placeholder="Share what worked well or what challenges you faced..."
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                    )}
+
+                    <DocumentUploadField
+                      label="Upload Existing Social Analytics / Past Ad Performance Report (Optional)"
+                      hint="Upload screenshots or PDF exports from Instagram Insights, Google Analytics, or Meta Ads Manager"
+                      accept=".pdf,.png,.jpg,.jpeg,.webp,.csv"
+                      multiple
+                      files={formData.digitalPresenceDocs}
+                      onChange={(nextFiles) => setFormData({ ...formData, digitalPresenceDocs: nextFiles })}
+                    />
                   </div>
                 )}
 
                 {/* Step 4: Marketing Objectives */}
                 {step === 4 && (
-                  <div className="space-y-4">
+                  <div className="space-y-5">
                     <div>
-                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Primary Marketing Objective *</label>
-                      <select
-                        value={formData.primaryObjective}
-                        onChange={(e) => setFormData({ ...formData, primaryObjective: e.target.value })}
-                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
-                      >
-                        <option>Generate business leads</option>
-                        <option>Increase product sales</option>
-                        <option>Generate WhatsApp enquiries</option>
-                        <option>Increase website traffic</option>
-                        <option>Improve Google search rankings</option>
-                        <option>Increase brand awareness</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-2">Secondary Marketing Objectives (Select multiple)</label>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {[
-                          'Increase Instagram followers',
-                          'Increase local customers',
-                          'Promote a new product',
-                          'Improve customer engagement',
-                          'Build a professional brand identity',
-                          'Increase app downloads'
-                        ].map(obj => (
+                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-2">
+                        What do you want from S-CODERS? (Select multiple objectives)
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                        {ALL_MARKETING_OBJECTIVES.map(obj => (
                           <button
                             type="button"
                             key={obj}
-                            onClick={() => handleCheckboxToggle('secondaryObjectives', obj)}
+                            onClick={() => handleCheckboxToggle('selectedObjectives', obj)}
                             className={`p-2.5 rounded-xl border text-xs font-sans text-left transition-all cursor-pointer ${
-                              formData.secondaryObjectives.includes(obj)
+                              formData.selectedObjectives.includes(obj)
                                 ? 'bg-brand-teal/20 border-brand-teal text-white font-bold'
                                 : 'bg-brand-dark border-white/10 text-gray-400 hover:text-white'
                             }`}
                           >
-                            {obj} {formData.secondaryObjectives.includes(obj) && '✓'}
+                            {obj} {formData.selectedObjectives.includes(obj) && '✓'}
                           </button>
                         ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Primary Marketing Objective *</label>
+                        <select
+                          required
+                          value={formData.primaryObjective}
+                          onChange={(e) => setFormData({ ...formData, primaryObjective: e.target.value })}
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        >
+                          <option value="">-- Select primary objective --</option>
+                          {ALL_MARKETING_OBJECTIVES.map(obj => (
+                            <option key={obj} value={obj}>{obj}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Secondary Marketing Objective</label>
+                        <select
+                          value={formData.secondaryObjective}
+                          onChange={(e) => setFormData({ ...formData, secondaryObjective: e.target.value })}
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        >
+                          <option value="">-- Select secondary objective (optional) --</option>
+                          {ALL_MARKETING_OBJECTIVES.map(obj => (
+                            <option key={obj} value={obj}>{obj}</option>
+                          ))}
+                        </select>
                       </div>
                     </div>
 
@@ -1432,8 +2021,10 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
                         <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Expected Results *</label>
                         <input
                           type="text"
+                          required
                           value={formData.expectedResults}
                           onChange={(e) => setFormData({ ...formData, expectedResults: e.target.value })}
+                          placeholder="e.g. Monthly leads, enquiries, or revenue goal"
                           className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
                         />
                       </div>
@@ -1441,10 +2032,33 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
                         <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Target Completion Date *</label>
                         <input
                           type="date"
+                          required
                           value={formData.targetCompletionDate}
                           onChange={(e) => setFormData({ ...formData, targetCompletionDate: e.target.value })}
                           className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm font-mono"
                         />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-2">
+                        Preferred Marketing Platforms (Select all preferred)
+                      </label>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                        {PREFERRED_PLATFORM_OPTIONS.map(plat => (
+                          <button
+                            type="button"
+                            key={plat}
+                            onClick={() => handleCheckboxToggle('preferredPlatforms', plat)}
+                            className={`p-2.5 rounded-xl border text-xs font-mono text-left transition-all cursor-pointer ${
+                              formData.preferredPlatforms.includes(plat)
+                                ? 'bg-brand-teal/20 border-brand-teal text-white font-bold'
+                                : 'bg-brand-dark border-white/10 text-gray-400 hover:text-white'
+                            }`}
+                          >
+                            {plat} {formData.preferredPlatforms.includes(plat) && '✓'}
+                          </button>
+                        ))}
                       </div>
                     </div>
                   </div>
@@ -1453,22 +2067,110 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
                 {/* Step 5: Target Audience Information */}
                 {step === 5 && (
                   <div className="space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                       <div>
                         <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Target Age Group *</label>
                         <input
                           type="text"
+                          required
                           value={formData.targetAgeGroup}
                           onChange={(e) => setFormData({ ...formData, targetAgeGroup: e.target.value })}
+                          placeholder="e.g. 18 - 35 years"
                           className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Target Location *</label>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Target Gender</label>
+                        <select
+                          value={formData.targetGender}
+                          onChange={(e) => setFormData({ ...formData, targetGender: e.target.value })}
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        >
+                          <option value="">-- Select gender --</option>
+                          <option value="All Genders">All Genders</option>
+                          <option value="Male">Male</option>
+                          <option value="Female">Female</option>
+                          <option value="Custom / Specific">Custom / Specific</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Customer Type</label>
                         <input
                           type="text"
+                          value={formData.customerType}
+                          onChange={(e) => setFormData({ ...formData, customerType: e.target.value })}
+                          placeholder="e.g. B2B Founders, Students, Retail Buyers"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Target Location (Cities / Regions) *</label>
+                        <input
+                          type="text"
+                          required
                           value={formData.targetLocation}
                           onChange={(e) => setFormData({ ...formData, targetLocation: e.target.value })}
+                          placeholder="e.g. Bengaluru, Karnataka, Pan-India"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Target Country *</label>
+                        <input
+                          type="text"
+                          required
+                          value={formData.targetCountry}
+                          onChange={(e) => setFormData({ ...formData, targetCountry: e.target.value })}
+                          placeholder="e.g. India, USA, UAE"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Target Audience</label>
+                        <input
+                          type="text"
+                          value={formData.targetAudience}
+                          onChange={(e) => setFormData({ ...formData, targetAudience: e.target.value })}
+                          placeholder="Describe your primary buyer segment"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Customer Income Range</label>
+                        <input
+                          type="text"
+                          value={formData.customerIncomeRange}
+                          onChange={(e) => setFormData({ ...formData, customerIncomeRange: e.target.value })}
+                          placeholder="e.g. ₹30,000 - ₹1,50,000 / month"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Customer Interests</label>
+                        <input
+                          type="text"
+                          value={formData.customerInterests}
+                          onChange={(e) => setFormData({ ...formData, customerInterests: e.target.value })}
+                          placeholder="e.g. Fitness, Technology, Fashion, Finance"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Customer Language</label>
+                        <input
+                          type="text"
+                          value={formData.customerLanguage}
+                          onChange={(e) => setFormData({ ...formData, customerLanguage: e.target.value })}
+                          placeholder="e.g. English, Kannada, Hindi"
                           className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
                         />
                       </div>
@@ -1478,8 +2180,10 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
                       <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Who is your ideal customer? *</label>
                       <input
                         type="text"
+                        required
                         value={formData.idealCustomerDesc}
                         onChange={(e) => setFormData({ ...formData, idealCustomerDesc: e.target.value })}
+                        placeholder="Describe who benefits most from your product/service"
                         className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
                       />
                     </div>
@@ -1488,70 +2192,219 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
                       <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">What problem does your product solve? *</label>
                       <input
                         type="text"
+                        required
                         value={formData.problemSolved}
                         onChange={(e) => setFormData({ ...formData, problemSolved: e.target.value })}
+                        placeholder="Describe the core pain point you solve"
                         className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
                       />
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Why should customers choose your business? *</label>
-                      <input
-                        type="text"
-                        value={formData.whyChooseUs}
-                        onChange={(e) => setFormData({ ...formData, whyChooseUs: e.target.value })}
-                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Why should customers choose your business? *</label>
+                        <input
+                          type="text"
+                          required
+                          value={formData.whyChooseUs}
+                          onChange={(e) => setFormData({ ...formData, whyChooseUs: e.target.value })}
+                          placeholder="Your key strength, pricing, quality, or speed"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">What motivates customers to purchase your product? *</label>
+                        <input
+                          type="text"
+                          required
+                          value={formData.purchaseMotivation}
+                          onChange={(e) => setFormData({ ...formData, purchaseMotivation: e.target.value })}
+                          placeholder="e.g. Trust, ROI, festive offers, urgency"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
                     </div>
                   </div>
                 )}
 
-                {/* Step 6: Branding & Creative Preferences */}
+                {/* Step 6: Branding, Creative Preferences & All Asset Document Uploads */}
                 {step === 6 && (
-                  <div className="space-y-4">
+                  <div className="space-y-5">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Brand Name *</label>
                         <input
                           type="text"
+                          required
                           value={formData.brandName}
                           onChange={(e) => setFormData({ ...formData, brandName: e.target.value })}
+                          placeholder="Enter official brand name"
                           className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Brand Tagline *</label>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Brand Tagline</label>
                         <input
                           type="text"
                           value={formData.brandTagline}
                           onChange={(e) => setFormData({ ...formData, brandTagline: e.target.value })}
+                          placeholder="Enter slogan or tagline (if any)"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Brand Colour Preferences</label>
+                        <input
+                          type="text"
+                          value={formData.brandColors}
+                          onChange={(e) => setFormData({ ...formData, brandColors: e.target.value })}
+                          placeholder="e.g. Navy Blue, Gold, Hex codes"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Font Preferences (If available)</label>
+                        <input
+                          type="text"
+                          value={formData.fontPreferences}
+                          onChange={(e) => setFormData({ ...formData, fontPreferences: e.target.value })}
+                          placeholder="e.g. Montserrat, Poppins, Inter"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Preferred Design Style</label>
+                        <input
+                          type="text"
+                          value={formData.preferredDesignStyle}
+                          onChange={(e) => setFormData({ ...formData, preferredDesignStyle: e.target.value })}
+                          placeholder="e.g. Bold typography, clean grid, editorial"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Preferred Language for Content</label>
+                        <input
+                          type="text"
+                          value={formData.contentLanguage}
+                          onChange={(e) => setFormData({ ...formData, contentLanguage: e.target.value })}
+                          placeholder="e.g. English, Kannada, Hindi"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Competitor Brand References</label>
+                        <input
+                          type="text"
+                          value={formData.competitorReferences}
+                          onChange={(e) => setFormData({ ...formData, competitorReferences: e.target.value })}
+                          placeholder="Brands whose style you admire"
                           className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
                         />
                       </div>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">What kind of brand identity do you want? *</label>
-                      <select
-                        value={formData.brandIdentityType}
-                        onChange={(e) => setFormData({ ...formData, brandIdentityType: e.target.value })}
-                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
-                      >
-                        <option>Modern and minimal</option>
-                        <option>Professional and corporate</option>
-                        <option>Luxury and premium</option>
-                        <option>Creative and colourful</option>
-                        <option>Technology-focused</option>
-                      </select>
+                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-2">
+                        What kind of brand identity do you want? *
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                        {BRAND_IDENTITY_OPTIONS.map((styleOpt) => (
+                          <button
+                            key={styleOpt}
+                            type="button"
+                            onClick={() => setFormData({ ...formData, brandIdentityType: styleOpt })}
+                            className={`p-3 rounded-xl border text-xs font-mono text-left transition-all cursor-pointer ${
+                              formData.brandIdentityType === styleOpt
+                                ? 'bg-brand-teal/20 border-brand-teal text-white font-bold'
+                                : 'bg-brand-dark border-white/10 text-gray-400 hover:text-white'
+                            }`}
+                          >
+                            {styleOpt} {formData.brandIdentityType === styleOpt && '✓'}
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Competitor Brand References *</label>
+                    {/* All Required Document & Creative Media Uploads */}
+                    <div className="pt-2 space-y-3 border-t border-white/10">
+                      <p className="text-xs font-mono text-brand-teal uppercase tracking-widest font-bold">
+                        Upload Brand Assets &amp; Creative Documents
+                      </p>
+
+                      <DocumentUploadField
+                        label="1. Existing Company Logo"
+                        hint="Upload your logo file (PNG, SVG, JPG, WebP, or PDF)"
+                        accept=".png,.svg,.jpg,.jpeg,.webp,.pdf"
+                        multiple
+                        files={formData.logoFiles}
+                        onChange={(nextFiles) => setFormData({ ...formData, logoFiles: nextFiles })}
+                      />
+
+                      <DocumentUploadField
+                        label="2. Brand Guidelines PDF"
+                        hint="Upload your official brand book or style guide PDF"
+                        accept=".pdf"
+                        files={formData.brandGuidelinesFiles}
+                        onChange={(nextFiles) => setFormData({ ...formData, brandGuidelinesFiles: nextFiles })}
+                      />
+
+                      <DocumentUploadField
+                        label="3. Product Images"
+                        hint="Upload product photographs or catalog images (multiple allowed)"
+                        accept="image/*,.pdf"
+                        multiple
+                        files={formData.productImagesFiles}
+                        onChange={(nextFiles) => setFormData({ ...formData, productImagesFiles: nextFiles })}
+                      />
+
+                      <DocumentUploadField
+                        label="4. Company Photographs"
+                        hint="Upload office, workspace, store, or facility photographs (multiple allowed)"
+                        accept="image/*"
+                        multiple
+                        files={formData.companyPhotosFiles}
+                        onChange={(nextFiles) => setFormData({ ...formData, companyPhotosFiles: nextFiles })}
+                      />
+
+                      <DocumentUploadField
+                        label="5. Team Photographs"
+                        hint="Upload founder or team member portraits / group photos (multiple allowed)"
+                        accept="image/*"
+                        multiple
+                        files={formData.teamPhotosFiles}
+                        onChange={(nextFiles) => setFormData({ ...formData, teamPhotosFiles: nextFiles })}
+                      />
+
+                      <DocumentUploadField
+                        label="6. Existing Promotional Videos"
+                        hint="Upload promotional reels/videos (MP4, MOV, WebM) or share a cloud link below"
+                        accept="video/*"
+                        multiple
+                        files={formData.promoVideosFiles}
+                        onChange={(nextFiles) => setFormData({ ...formData, promoVideosFiles: nextFiles })}
+                      />
                       <input
-                        type="text"
-                        value={formData.competitorReferences}
-                        onChange={(e) => setFormData({ ...formData, competitorReferences: e.target.value })}
-                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        type="url"
+                        value={formData.promoVideosLink}
+                        onChange={(e) => setFormData({ ...formData, promoVideosLink: e.target.value })}
+                        placeholder="Optional: Google Drive / YouTube link to promotional videos"
+                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-2.5 text-white focus:border-brand-teal outline-none text-xs"
+                      />
+
+                      <DocumentUploadField
+                        label="7. Previous Advertisement Designs"
+                        hint="Upload previous ad creatives, banners, flyers, or campaign PDFs"
+                        accept="image/*,.pdf"
+                        multiple
+                        files={formData.previousAdDesignsFiles}
+                        onChange={(nextFiles) => setFormData({ ...formData, previousAdDesignsFiles: nextFiles })}
                       />
                     </div>
                   </div>
@@ -1560,35 +2413,148 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
                 {/* Step 7: Advertisement & Marketing Budget */}
                 {step === 7 && (
                   <div className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Preferred Monthly Marketing Package *</label>
-                      <select
-                        value={formData.budgetCategory}
-                        onChange={(e) => setFormData({ ...formData, budgetCategory: e.target.value })}
-                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
-                      >
-                        <option>Starter Growth (₹25,000 / month)</option>
-                        <option>Growth Accelerator (₹50,000 - ₹1,50,000 / month)</option>
-                        <option>Enterprise Scale (₹2,50,000+ / month)</option>
-                      </select>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Budget Category *</label>
+                        <select
+                          required
+                          value={formData.budgetCategory}
+                          onChange={(e) => setFormData({ ...formData, budgetCategory: e.target.value })}
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        >
+                          <option value="">-- Select budget category --</option>
+                          <option value="Starter / Small Business">Starter / Small Business</option>
+                          <option value="Growth / Mid-Market">Growth / Mid-Market</option>
+                          <option value="Enterprise / High Scale">Enterprise / High Scale</option>
+                          <option value="Custom Budget Allocation">Custom Budget Allocation</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Total Monthly Marketing Budget (₹) *</label>
+                        <input
+                          type="number"
+                          required
+                          min={0}
+                          value={formData.monthlyBudget}
+                          onChange={(e) => setFormData({ ...formData, monthlyBudget: e.target.value })}
+                          placeholder="Enter monthly budget in INR"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="bg-brand-dark/50 border border-white/10 rounded-2xl p-4 space-y-3">
+                      <p className="text-xs font-mono text-brand-teal uppercase tracking-wider">Channel-Wise Monthly Allocation (Optional ₹ Estimates)</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        <input
+                          type="text"
+                          value={formData.budgetSocialMedia}
+                          onChange={(e) => setFormData({ ...formData, budgetSocialMedia: e.target.value })}
+                          placeholder="Social media management (₹)"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-3.5 py-2.5 text-white focus:border-brand-teal outline-none text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={formData.budgetGoogleAds}
+                          onChange={(e) => setFormData({ ...formData, budgetGoogleAds: e.target.value })}
+                          placeholder="Google Ads budget (₹)"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-3.5 py-2.5 text-white focus:border-brand-teal outline-none text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={formData.budgetMetaAds}
+                          onChange={(e) => setFormData({ ...formData, budgetMetaAds: e.target.value })}
+                          placeholder="Meta Ads budget (₹)"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-3.5 py-2.5 text-white focus:border-brand-teal outline-none text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={formData.budgetInfluencer}
+                          onChange={(e) => setFormData({ ...formData, budgetInfluencer: e.target.value })}
+                          placeholder="Influencer marketing (₹)"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-3.5 py-2.5 text-white focus:border-brand-teal outline-none text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={formData.budgetContentProduction}
+                          onChange={(e) => setFormData({ ...formData, budgetContentProduction: e.target.value })}
+                          placeholder="Content production (₹)"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-3.5 py-2.5 text-white focus:border-brand-teal outline-none text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={formData.budgetSeo}
+                          onChange={(e) => setFormData({ ...formData, budgetSeo: e.target.value })}
+                          placeholder="SEO budget (₹)"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-3.5 py-2.5 text-white focus:border-brand-teal outline-none text-xs"
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        value={formData.budgetOtherCampaigns}
+                        onChange={(e) => setFormData({ ...formData, budgetOtherCampaigns: e.target.value })}
+                        placeholder="Other campaigns budget / notes (Email, WhatsApp, Offline events, etc.)"
+                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-3.5 py-2.5 text-white focus:border-brand-teal outline-none text-xs"
+                      />
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Total Monthly Budget (₹) *</label>
-                        <input
-                          type="number"
-                          value={formData.monthlyBudget}
-                          onChange={(e) => setFormData({ ...formData, monthlyBudget: e.target.value })}
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Preferred Monthly Marketing Package</label>
+                        <select
+                          value={formData.preferredPackage}
+                          onChange={(e) => setFormData({ ...formData, preferredPackage: e.target.value })}
                           className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
-                        />
+                        >
+                          <option value="">-- Select preferred package --</option>
+                          <option value="Starter Growth Package">Starter Growth Package</option>
+                          <option value="Growth Accelerator Package">Growth Accelerator Package</option>
+                          <option value="Performance & Lead Engine">Performance &amp; Lead Engine</option>
+                          <option value="Enterprise Full-Stack Growth">Enterprise Full-Stack Growth</option>
+                          <option value="Custom Proposal Required">Custom Proposal Required</option>
+                        </select>
                       </div>
                       <div>
                         <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Campaign Duration *</label>
                         <input
                           type="text"
+                          required
                           value={formData.campaignDuration}
                           onChange={(e) => setFormData({ ...formData, campaignDuration: e.target.value })}
+                          placeholder="e.g. 3 Months, 6 Months, 1 Year"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Expected Cost Per Lead (If known)</label>
+                        <input
+                          type="text"
+                          value={formData.expectedCpl}
+                          onChange={(e) => setFormData({ ...formData, expectedCpl: e.target.value })}
+                          placeholder="e.g. ₹150 - ₹300"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Expected Sales Target</label>
+                        <input
+                          type="text"
+                          value={formData.expectedSalesTarget}
+                          onChange={(e) => setFormData({ ...formData, expectedSalesTarget: e.target.value })}
+                          placeholder="e.g. 100 orders/mo or ₹5L revenue"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Who Will Approve Ad Expenditure?</label>
+                        <input
+                          type="text"
+                          value={formData.adSpendApprover}
+                          onChange={(e) => setFormData({ ...formData, adSpendApprover: e.target.value })}
+                          placeholder="Name & role of budget approver"
                           className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
                         />
                       </div>
@@ -1601,21 +2567,101 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
                   <div className="space-y-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Competitor 1 Name *</label>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Name of Competitor 1 *</label>
                         <input
                           type="text"
+                          required
                           value={formData.competitor1Name}
                           onChange={(e) => setFormData({ ...formData, competitor1Name: e.target.value })}
+                          placeholder="Enter primary competitor name"
                           className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Competitor Website *</label>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Competitor Website</label>
                         <input
                           type="text"
                           value={formData.competitor1Website}
                           onChange={(e) => setFormData({ ...formData, competitor1Website: e.target.value })}
+                          placeholder="https://competitor-website.com"
                           className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Competitor Instagram Page</label>
+                        <input
+                          type="text"
+                          value={formData.competitor1Instagram}
+                          onChange={(e) => setFormData({ ...formData, competitor1Instagram: e.target.value })}
+                          placeholder="Competitor Instagram URL or @handle"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Competitor Facebook Page</label>
+                        <input
+                          type="text"
+                          value={formData.competitor1Facebook}
+                          onChange={(e) => setFormData({ ...formData, competitor1Facebook: e.target.value })}
+                          placeholder="Competitor Facebook page URL"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Competitor LinkedIn Page</label>
+                        <input
+                          type="text"
+                          value={formData.competitor1LinkedIn}
+                          onChange={(e) => setFormData({ ...formData, competitor1LinkedIn: e.target.value })}
+                          placeholder="Competitor LinkedIn page URL"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Competitor YouTube Channel</label>
+                        <input
+                          type="text"
+                          value={formData.competitor1YouTube}
+                          onChange={(e) => setFormData({ ...formData, competitor1YouTube: e.target.value })}
+                          placeholder="Competitor YouTube channel URL"
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Other Competing Brands</label>
+                      <input
+                        type="text"
+                        value={formData.otherCompetitors}
+                        onChange={(e) => setFormData({ ...formData, otherCompetitors: e.target.value })}
+                        placeholder="List any other competing brands separated by commas"
+                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">What do you like about your competitors&apos; marketing?</label>
+                        <textarea
+                          rows={2}
+                          value={formData.competitorLikes}
+                          onChange={(e) => setFormData({ ...formData, competitorLikes: e.target.value })}
+                          placeholder="Design style, reels, offers, tone..."
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-2.5 text-white focus:border-brand-teal outline-none text-sm resize-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">What do you dislike or want to avoid?</label>
+                        <textarea
+                          rows={2}
+                          value={formData.competitorDislikes}
+                          onChange={(e) => setFormData({ ...formData, competitorDislikes: e.target.value })}
+                          placeholder="Spammy ads, generic posts, pricing approach..."
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-2.5 text-white focus:border-brand-teal outline-none text-sm resize-none"
                         />
                       </div>
                     </div>
@@ -1624,11 +2670,22 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
                       <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">What makes your business better than competitors? *</label>
                       <input
                         type="text"
+                        required
                         value={formData.businessDifferentiator}
                         onChange={(e) => setFormData({ ...formData, businessDifferentiator: e.target.value })}
+                        placeholder="Describe your competitive advantage"
                         className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
                       />
                     </div>
+
+                    <DocumentUploadField
+                      label="Upload Competitor Ad Reference Screenshots or Benchmark PDF (Optional)"
+                      hint="Share competitor ad examples or benchmark documents"
+                      accept="image/*,.pdf"
+                      multiple
+                      files={formData.competitorDocsFiles}
+                      onChange={(nextFiles) => setFormData({ ...formData, competitorDocsFiles: nextFiles })}
+                    />
                   </div>
                 )}
 
@@ -1638,53 +2695,145 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Preferred Posting Frequency *</label>
-                        <input
-                          type="text"
+                        <select
+                          required
                           value={formData.postingFrequency}
                           onChange={(e) => setFormData({ ...formData, postingFrequency: e.target.value })}
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        >
+                          <option value="">-- Select posting frequency --</option>
+                          <option value="Daily Posts & Stories">Daily Posts &amp; Stories</option>
+                          <option value="4-5 Posts + Reels / Week">4-5 Posts + Reels / Week</option>
+                          <option value="3 Posts / Week">3 Posts / Week</option>
+                          <option value="1-2 Posts / Week">1-2 Posts / Week</option>
+                          <option value="Campaign-Based / Custom">Campaign-Based / Custom</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Preferred Communication Channel *</label>
+                        <select
+                          required
+                          value={formData.preferredCommChannel}
+                          onChange={(e) => setFormData({ ...formData, preferredCommChannel: e.target.value })}
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        >
+                          <option value="">-- Select communication channel --</option>
+                          <option value="WhatsApp & Email">WhatsApp &amp; Email</option>
+                          <option value="WhatsApp">WhatsApp</option>
+                          <option value="Email">Email</option>
+                          <option value="Phone / Video Call">Phone / Video Call</option>
+                          <option value="Client Portal">Client Portal</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">WhatsApp Number for Approvals</label>
+                        <input
+                          type="tel"
+                          value={formData.whatsappContact}
+                          onChange={(e) => setFormData({ ...formData, whatsappContact: e.target.value })}
+                          placeholder="WhatsApp contact for updates"
                           className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Preferred Communication Channel *</label>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Email for Monthly Reports</label>
                         <input
-                          type="text"
-                          value={formData.preferredCommChannel}
-                          onChange={(e) => setFormData({ ...formData, preferredCommChannel: e.target.value })}
+                          type="email"
+                          value={formData.emailContact}
+                          onChange={(e) => setFormData({ ...formData, emailContact: e.target.value })}
+                          placeholder="Reports & invoice email"
                           className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
                         />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Reporting Frequency</label>
+                        <select
+                          value={formData.reportingFrequency}
+                          onChange={(e) => setFormData({ ...formData, reportingFrequency: e.target.value })}
+                          className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                        >
+                          <option value="">-- Select frequency --</option>
+                          <option value="Weekly">Weekly</option>
+                          <option value="Bi-Weekly">Bi-Weekly</option>
+                          <option value="Monthly">Monthly</option>
+                        </select>
                       </div>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-2">Selected Content Types</label>
+                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-2">Select Content Types You Need</label>
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                        {['Daily posts', 'Reels', 'Stories', 'YouTube Shorts', 'Educational content', 'Customer testimonials'].map(ct => (
-                          <div key={ct} className="p-2 bg-brand-dark border border-white/10 rounded-xl text-xs text-brand-teal font-mono">
-                            ✓ {ct}
-                          </div>
+                        {CONTENT_TYPE_OPTIONS.map(ct => (
+                          <button
+                            key={ct}
+                            type="button"
+                            onClick={() => handleCheckboxToggle('selectedContentTypes', ct)}
+                            className={`p-2.5 rounded-xl border text-xs font-mono text-left transition-all cursor-pointer ${
+                              formData.selectedContentTypes.includes(ct)
+                                ? 'bg-brand-teal/20 border-brand-teal text-white font-bold'
+                                : 'bg-brand-dark border-white/10 text-gray-400 hover:text-white'
+                            }`}
+                          >
+                            {ct} {formData.selectedContentTypes.includes(ct) && '✓'}
+                          </button>
                         ))}
                       </div>
                     </div>
+
+                    <DocumentUploadField
+                      label="Upload Existing Content Calendar / Script Drafts / Product Catalog PDF (Optional)"
+                      hint="Accepted: PDF, DOC, DOCX, XLSX, CSV, PNG, JPG"
+                      accept=".pdf,.doc,.docx,.xlsx,.csv,.png,.jpg,.jpeg"
+                      multiple
+                      files={formData.contentCalendarDocsFiles}
+                      onChange={(nextFiles) => setFormData({ ...formData, contentCalendarDocsFiles: nextFiles })}
+                    />
                   </div>
                 )}
 
-                {/* Step 10: Legal Permissions & Agreements */}
+                {/* Step 10: Legal Permissions, Authorization & Agreements */}
                 {step === 10 && (
                   <div className="space-y-4">
                     <p className="text-xs text-gray-400 font-sans">
-                      Please confirm the following permissions to enable S-CODERS to initiate your digital marketing campaigns securely in compliance with Indian DPDP Act regulations:
+                      Confirm your authorization and permissions to enable S-CODERS to initiate your digital marketing campaigns securely in compliance with Indian DPDP Act regulations and advertising platform policies:
                     </p>
-                    <div className="space-y-3 max-h-60 overflow-y-auto pr-2">
+
+                    <div>
+                      <label className="block text-xs font-mono text-gray-300 uppercase tracking-wider mb-1">Authorized Signatory Full Name *</label>
+                      <input
+                        type="text"
+                        required
+                        value={formData.authorizedSignatoryName}
+                        onChange={(e) => setFormData({ ...formData, authorizedSignatoryName: e.target.value })}
+                        placeholder="Enter full legal name of authorized signatory"
+                        className="w-full bg-brand-dark border border-white/15 rounded-xl px-4 py-3 text-white focus:border-brand-teal outline-none text-sm"
+                      />
+                    </div>
+
+                    <DocumentUploadField
+                      label="Upload Business Registration / GST Certificate / Brand Authorization Letter (Optional)"
+                      hint="Upload official verification document if required for ad account onboarding (PDF, PNG, JPG)"
+                      accept=".pdf,.png,.jpg,.jpeg"
+                      multiple
+                      files={formData.legalAuthDocsFiles}
+                      onChange={(nextFiles) => setFormData({ ...formData, legalAuthDocsFiles: nextFiles })}
+                    />
+
+                    <div className="space-y-2.5 max-h-72 overflow-y-auto pr-2">
                       {[
-                        { key: 'permManageAccounts', label: 'Permission to manage specified social media accounts via official APIs.' },
-                        { key: 'permPublishContent', label: 'Permission to create and publish marketing content.' },
-                        { key: 'permUseAssets', label: 'Permission to use supplied brand assets and logos.' },
-                        { key: 'permBudgetApproval', label: 'Approval of advertising budgets and spending limits.' },
-                        { key: 'agreeServiceCharges', label: 'Agreement on service charges and retainer terms.' },
+                        { key: 'permManageAccounts', label: 'Permission to manage specified social media accounts via official platform APIs.' },
+                        { key: 'permPublishContent', label: 'Permission to create and publish approved marketing content.' },
+                        { key: 'permUseAssets', label: 'Permission to use supplied logos, product images, and brand assets.' },
+                        { key: 'permBudgetApproval', label: 'Approval of advertising budgets, spend caps, and expenditure approvers.' },
+                        { key: 'agreeServiceCharges', label: 'Agreement on S-CODERS service charges and retainer terms.' },
                         { key: 'agreePaymentTerms', label: 'Agreement on advance payment terms before campaign launch.' },
                         { key: 'agreeOwnershipTerms', label: 'Content ownership and intellectual property licensing terms.' },
-                        { key: 'agreePrivacyConsent', label: 'Data processing, DPDP Act privacy consent and consent logs.' }
+                        { key: 'agreePrivacyConsent', label: 'Data processing, DPDP Act privacy consent, and consent audit logs.' },
+                        { key: 'agreeRefundPolicy', label: 'Acknowledgment of platform ad-spend non-refundability and campaign cancellation terms.' },
+                        { key: 'agreeLegalClaims', label: 'Confirmation that supplied materials and product claims comply with advertising laws.' }
                       ].map(item => (
                         <label key={item.key} className="flex items-start gap-3 p-3 bg-brand-dark/80 border border-white/10 rounded-xl cursor-pointer hover:border-brand-teal/40">
                           <input

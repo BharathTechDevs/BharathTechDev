@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Calendar, MapPin, Clock, Ticket, Check, ShieldCheck, Sparkles, 
-  ArrowRight, X, User, Mail, Phone, Building, QrCode, Download, 
-  Printer, Image as ImageIcon, Plus, Filter, AlertCircle, RefreshCw, 
+  ArrowRight, X, User, Mail, Phone, Building, QrCode, Download,
+  Image as ImageIcon, Plus, Filter, AlertCircle, RefreshCw,
   Lock, IndianRupee, Eye, CheckCircle2, Copy, Upload, Trash2, ExternalLink,
   CalendarX2, Edit2
 } from 'lucide-react';
@@ -13,7 +13,6 @@ import { DatabaseEngine } from '../utils/dbEngine';
 import { SCODERSEvent, EventTicket } from '../types';
 import EmailNotificationModal, { EmailNotificationData } from './EmailNotificationModal';
 import RazorpayModal, { RazorpayPaymentSuccessData } from './RazorpayModal';
-import UpiQrCanvas from './UpiQrCanvas';
 import PhonePeScannerCard from './PhonePeScannerCard';
 import UidRecoveryPanel from './UidRecoveryPanel';
 import RegistrationClosedModal from './RegistrationClosedModal';
@@ -45,10 +44,8 @@ export default function Events() {
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [selectedEvent, setSelectedEvent] = useState<SCODERSEvent | null>(null);
   const [selectedImageModal, setSelectedImageModal] = useState<string | null>(null);
-  const [viewingTicket, setViewingTicket] = useState<EventTicket | null>(null);
-  const [copiedCode, setCopiedCode] = useState(false);
 
-  // Email Notification Popup State
+  // Unified Official Event Ticket & Email Notification Modal State
   const [emailNoticeData, setEmailNoticeData] = useState<EmailNotificationData | null>(null);
   const [showEmailNotice, setShowEmailNotice] = useState(false);
 
@@ -120,13 +117,79 @@ export default function Events() {
   const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState(false);
   const [ticketActionNotice, setTicketActionNotice] = useState<string | null>(null);
 
+  const openEventTicketModal = (
+    ticket: EventTicket,
+    opts?: {
+      validUntil?: string;
+      deliveryMode?: string;
+      realEmailDelivered?: boolean;
+      emailError?: string;
+      previewUrl?: string;
+      messageText?: string;
+      allowDelete?: boolean;
+    }
+  ) => {
+    const defaultMessage = opts?.realEmailDelivered
+      ? `Your official pass email from scoders82@gmail.com has been delivered to ${ticket.participantEmail} with event venue, timing, and your Unique Registration Code (${ticket.ticketCode}).`
+      : `Your verified event ticket (${ticket.ticketCode}) for ${ticket.participantEmail} is ready below. Use "Resend Confirmation Email" anytime to dispatch a fresh copy from scoders82@gmail.com.`;
+
+    setEmailNoticeData({
+      type: 'event',
+      recipientEmail: ticket.participantEmail,
+      recipientName: ticket.participantName,
+      subject: `🎟️ Event Registration Confirmed & Pass UID - S-CODERS (${ticket.ticketCode})`,
+      title: ticket.eventName,
+      uniqueKey: ticket.ticketCode,
+      validUntil: opts?.validUntil,
+      deliveryMode: opts?.deliveryMode,
+      realEmailDelivered: opts?.realEmailDelivered,
+      emailError: opts?.emailError,
+      previewUrl: opts?.previewUrl,
+      eventDate: ticket.eventDate,
+      eventDay: ticket.eventDay,
+      eventTime: ticket.eventTime,
+      eventLocation: ticket.eventLocation,
+      paymentId: ticket.paymentId,
+      statusLabel: ticket.status,
+      messageText: opts?.messageText || defaultMessage,
+      amount: ticket.amountPaid,
+      onDeleteTicket:
+        opts?.allowDelete !== false
+          ? () => {
+              setShowEmailNotice(false);
+              setTicketToDelete(ticket);
+              setShowDeleteConfirmModal(true);
+            }
+          : undefined,
+    });
+    setShowEmailNotice(true);
+  };
+
+  const upsertSingleEventTicket = (ticket: EventTicket): EventTicket => {
+    const current = getEventTickets();
+    const targetCode = ticket.ticketCode.trim().toUpperCase();
+    const existing = current.find(
+      (t) => String(t?.ticketCode || '').trim().toUpperCase() === targetCode
+    );
+    const mergedTicket = existing || ticket;
+    const nextList = existing
+      ? current.map((t) =>
+          String(t?.ticketCode || '').trim().toUpperCase() === targetCode ? existing : t
+        )
+      : [ticket, ...current];
+    setTickets(nextList);
+    saveEventTickets(nextList);
+    return mergedTicket;
+  };
+
   const confirmDeleteTicket = () => {
     if (!ticketToDelete) return;
     const updated = tickets.filter(t => t.ticketCode !== ticketToDelete.ticketCode);
     setTickets(updated);
     saveEventTickets(updated);
-    if (viewingTicket?.ticketCode === ticketToDelete.ticketCode) {
-      setViewingTicket(null);
+    if (emailNoticeData?.uniqueKey === ticketToDelete.ticketCode) {
+      setShowEmailNotice(false);
+      setEmailNoticeData(null);
     }
     const deletedCode = ticketToDelete.ticketCode;
     setTicketToDelete(null);
@@ -282,16 +345,17 @@ export default function Events() {
           qrCodeData: `SCODERS|${rec.uid}|${rec.itemId || 'evt'}|${rec.paymentId || 'VERIFIED'}`
         };
 
-        if (!foundLocal) {
-          const updated = [ticketToOpen, ...loadedTickets];
-          setTickets(updated);
-          saveEventTickets(updated);
-        }
+        const storedTicket = upsertSingleEventTicket(ticketToOpen);
 
-        setViewingTicket(ticketToOpen);
+        openEventTicketModal(storedTicket, {
+          validUntil: rec.validUntil,
+          deliveryMode: rec.deliveryMode,
+          realEmailDelivered: Boolean(rec.realEmailDelivered),
+          allowDelete: true,
+        });
         setKeyLookupNotice({
           type: 'SUCCESS',
-          message: `✓ Event Pass ${ticketToOpen.ticketCode} verified & unlocked successfully!`
+          message: `✓ Event Pass ${storedTicket.ticketCode} verified & unlocked successfully!`
         });
         setShowKeyModal(false);
         setManualKeyInput('');
@@ -304,7 +368,10 @@ export default function Events() {
           setEventKeyError(`⛔ Ticket ${foundLocal.ticketCode} has been cancelled/revoked.`);
           return;
         }
-        setViewingTicket(foundLocal);
+        openEventTicketModal(foundLocal, {
+          realEmailDelivered: true,
+          allowDelete: true,
+        });
         setKeyLookupNotice({
           type: 'SUCCESS',
           message: `✓ Event Pass ${foundLocal.ticketCode} verified & unlocked successfully!`
@@ -320,7 +387,10 @@ export default function Events() {
       );
     } catch {
       if (foundLocal) {
-        setViewingTicket(foundLocal);
+        openEventTicketModal(foundLocal, {
+          realEmailDelivered: true,
+          allowDelete: true,
+        });
         setKeyLookupNotice({
           type: 'SUCCESS',
           message: `✓ Event Pass ${foundLocal.ticketCode} verified & unlocked successfully!`
@@ -379,7 +449,10 @@ export default function Events() {
         const cleanParam = ticketParam.trim().toUpperCase();
         const matchingTicket = loadedTickets.find(t => t.ticketCode.toUpperCase() === cleanParam);
         if (matchingTicket) {
-          setViewingTicket(matchingTicket);
+          openEventTicketModal(matchingTicket, {
+            realEmailDelivered: true,
+            allowDelete: true,
+          });
           setActiveCategory('tickets');
         } else {
           fetch('/api/registrations/verify-uid', {
@@ -413,10 +486,13 @@ export default function Events() {
                   status: 'Ticket Generated',
                   qrCodeData: `SCODERS|${rec.uid}|${rec.itemId || 'evt'}|${rec.paymentId || 'VERIFIED'}`
                 };
-                const updated = [restored, ...loadedTickets];
-                setTickets(updated);
-                saveEventTickets(updated);
-                setViewingTicket(restored);
+                const savedOne = upsertSingleEventTicket(restored);
+                openEventTicketModal(savedOne, {
+                  validUntil: rec.validUntil,
+                  deliveryMode: rec.deliveryMode,
+                  realEmailDelivered: Boolean(rec.realEmailDelivered),
+                  allowDelete: true,
+                });
                 setActiveCategory('tickets');
               }
             })
@@ -602,8 +678,7 @@ export default function Events() {
         DatabaseEngine.hydrateVerifiedRecord(regData.record, regData.hydrated);
 
         const now = new Date();
-        const existingLocal = tickets.find(t => t.ticketCode.toUpperCase() === ticketCode.toUpperCase());
-        const newTicket: EventTicket = existingLocal || {
+        const freshTicket: EventTicket = {
           ticketCode,
           eventId: selectedEvent.id,
           eventName: selectedEvent.name,
@@ -624,39 +699,22 @@ export default function Events() {
           qrCodeData: `SCODERS|${ticketCode}|${selectedEvent.id}|${regEmail.trim()}`
         };
 
-        if (!existingLocal) {
-          const updatedTickets = [newTicket, ...tickets];
-          setTickets(updatedTickets);
-          saveEventTickets(updatedTickets);
-        }
-
-        const evtName = selectedEvent.name;
+        const savedTicket = upsertSingleEventTicket(freshTicket);
         setSelectedEvent(null);
 
-        setViewingTicket(newTicket);
         setPaymentStatusNotice({
           type: 'SUCCESS',
           message: 'Free Event Pass confirmed! Ticket generated successfully.'
         });
 
-        setEmailNoticeData({
-          type: 'event',
-          recipientEmail: regEmail.trim(),
-          recipientName: regName.trim(),
-          subject: `🎟️ Event Registration Confirmed & Pass UID - S-CODERS (${ticketCode})`,
-          title: evtName,
-          uniqueKey: ticketCode,
+        openEventTicketModal(savedTicket, {
           validUntil,
           deliveryMode: emailDeliveryMode,
           realEmailDelivered: emailRealDelivered,
           emailError: emailDeliveryError,
           previewUrl: emailPreviewUrl,
-          messageText: `Your event pass is confirmed! Your official email from scoders82@gmail.com contains event location, timing, rules & regulations, and your Unique Registration Code (${ticketCode}) for ${regEmail.trim()}.`,
-          amount: 0,
-          actionText: "View & Download Event Ticket Pass",
-          onAction: () => setViewingTicket(newTicket)
+          allowDelete: true,
         });
-        setShowEmailNotice(true);
         setIsProcessing(false);
         return;
       }
@@ -833,8 +891,7 @@ export default function Events() {
     DatabaseEngine.hydrateVerifiedRecord(regData.record, regData.hydrated);
     setSelectedEvent(null);
 
-    const existingLocal = tickets.find(t => t.ticketCode.toUpperCase() === ticketCode.toUpperCase());
-    const verifiedTicket: EventTicket = existingLocal || {
+    const freshTicket: EventTicket = {
       ticketCode,
       eventId: eventRef?.id || 'evt-auto',
       eventName: eventName,
@@ -855,37 +912,22 @@ export default function Events() {
       qrCodeData: `SCODERS|${ticketCode}|${eventRef?.id || 'evt-auto'}|${data.razorpay_payment_id}`
     };
 
-    if (!existingLocal) {
-      const updatedTickets = [verifiedTicket, ...tickets];
-      setTickets(updatedTickets);
-      saveEventTickets(updatedTickets);
-    }
+    const savedTicket = upsertSingleEventTicket(freshTicket);
 
-    setViewingTicket(verifiedTicket);
     setPaymentStatusNotice({
       type: 'SUCCESS',
       message: 'Razorpay payment verified successfully! Your event pass has been generated.'
     });
     setIsProcessing(false);
 
-    setEmailNoticeData({
-      type: 'event',
-      recipientEmail: data.email,
-      recipientName: data.clientName,
-      subject: `🎟️ Event Registration Confirmed & Pass UID - S-CODERS (${ticketCode})`,
-      title: eventName,
-      uniqueKey: ticketCode,
+    openEventTicketModal(savedTicket, {
       validUntil,
       deliveryMode: emailDeliveryMode,
       realEmailDelivered: emailRealDelivered,
       emailError: emailDeliveryError,
       previewUrl: emailPreviewUrl,
-      messageText: `Your payment has been confirmed and your official email from scoders82@gmail.com contains event location, date, timing, rules & regulations, and your Unique Registration Code (${ticketCode}) for ${data.email}.`,
-      amount: data.amount,
-      actionText: "View & Download Event Ticket Pass",
-      onAction: () => setViewingTicket(verifiedTicket)
+      allowDelete: true,
     });
-    setShowEmailNotice(true);
   };
 
   // Direct UPI Payment & UTR Verification Handler
@@ -993,8 +1035,7 @@ export default function Events() {
 
     DatabaseEngine.hydrateVerifiedRecord(regData.record, regData.hydrated);
 
-    const existingLocal = tickets.find(t => t.ticketCode.toUpperCase() === ticketCode.toUpperCase());
-    const verifiedTicket: EventTicket = existingLocal || {
+    const freshTicket: EventTicket = {
       ticketCode,
       eventId: selectedEvent.id,
       eventName: eventName,
@@ -1015,42 +1056,23 @@ export default function Events() {
       qrCodeData: `SCODERS|${ticketCode}|${selectedEvent.id}|${upiPayId}`
     };
 
-    if (!existingLocal) {
-      const updatedTickets = [verifiedTicket, ...tickets];
-      setTickets(updatedTickets);
-      saveEventTickets(updatedTickets);
-    }
-
-    const paidAmount = selectedEvent.ticketPrice;
-    const recipientEmail = regEmail.trim();
-    const recipientName = regName.trim();
+    const savedTicket = upsertSingleEventTicket(freshTicket);
     setSelectedEvent(null);
     setManualUpiRef('');
 
-    setViewingTicket(verifiedTicket);
     setPaymentStatusNotice({
       type: 'SUCCESS',
       message: `✓ UPI Payment UTR ${utrCode} verified! Event pass ${ticketCode} generated.`
     });
 
-    setEmailNoticeData({
-      type: 'event',
-      recipientEmail,
-      recipientName,
-      subject: `🎟️ Event Registration Confirmed & Pass UID - S-CODERS (${ticketCode})`,
-      title: eventName,
-      uniqueKey: ticketCode,
+    openEventTicketModal(savedTicket, {
       validUntil,
       deliveryMode: emailDeliveryMode,
       realEmailDelivered: emailRealDelivered,
       emailError: emailDeliveryError,
       previewUrl: emailPreviewUrl,
-      messageText: `Your payment has been confirmed and your official email from scoders82@gmail.com contains event location, date, timing, rules & regulations, and your Unique Registration Code (${ticketCode}) for ${recipientEmail}.`,
-      amount: paidAmount,
-      actionText: "View & Download Event Ticket Pass",
-      onAction: () => setViewingTicket(verifiedTicket)
+      allowDelete: true,
     });
-    setShowEmailNotice(true);
     setIsProcessing(false);
   };
 
@@ -1407,7 +1429,12 @@ export default function Events() {
 
                   <div className="flex gap-2 pt-2">
                     <button
-                      onClick={() => setViewingTicket(t)}
+                      onClick={() =>
+                        openEventTicketModal(t, {
+                          realEmailDelivered: true,
+                          allowDelete: true,
+                        })
+                      }
                       className="flex-1 py-2.5 bg-brand-teal/15 hover:bg-brand-teal hover:text-brand-dark border border-brand-teal/30 rounded-xl text-brand-teal font-mono font-bold text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5"
                     >
                       <Eye className="w-4 h-4" />
@@ -2172,71 +2199,6 @@ export default function Events() {
                     </form>
                   </div>
 
-                  {/* 8, 9. Unique Ticket + QR Code Preview (if issued) */}
-                  {viewingTicket && viewingTicket.eventId === selectedEvent.id && (
-                    <div className="bg-brand-dark/90 border-2 border-brand-teal rounded-3xl p-6 space-y-4 relative overflow-hidden shadow-2xl">
-                      {/* Close Mark ❌ */}
-                      <button
-                        onClick={() => setViewingTicket(null)}
-                        title="Close Ticket Pass Preview"
-                        className="absolute top-3 right-3 z-30 p-2 bg-red-500/20 hover:bg-red-600 text-white rounded-full border border-red-500/50 shadow-xl cursor-pointer transition-all flex items-center justify-center"
-                      >
-                        <X className="w-5 h-5 text-white" />
-                      </button>
-
-                      <div className="flex items-center justify-between border-b border-white/10 pb-4 pr-10">
-                        <div className="flex items-center gap-2 text-brand-teal font-mono text-xs font-bold uppercase">
-                          <CheckCircle2 className="w-4 h-4" />
-                          <span>VERIFIED S-CODERS ENTRY PASS</span>
-                        </div>
-                        <span className="px-3 py-1 bg-brand-teal/20 text-brand-teal rounded-full text-[10px] font-mono font-bold">
-                          {viewingTicket.status}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
-                        <div className="md:col-span-2 space-y-2 font-mono text-xs">
-                          <p className="text-gray-400 text-[10px] uppercase">Participant Name</p>
-                          <p className="text-white text-base font-bold">{viewingTicket.participantName}</p>
-
-                          <div className="grid grid-cols-2 gap-2 pt-2 text-[11px]">
-                            <div>
-                              <span className="text-gray-500 block text-[9px] uppercase">Ticket Code</span>
-                              <span className="text-brand-teal font-bold">{viewingTicket.ticketCode}</span>
-                            </div>
-                            <div>
-                              <span className="text-gray-500 block text-[9px] uppercase">Amount Paid</span>
-                              <span className="text-emerald-400 font-bold">
-                                {viewingTicket.amountPaid === 0 ? 'FREE' : `₹${viewingTicket.amountPaid} INR`}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Verified Scannable Ticket QR Code */}
-                        <div className="bg-white p-3 rounded-2xl flex flex-col items-center justify-center text-center shadow-lg text-black">
-                          <UpiQrCanvas upiString={`https://scoders.com/verify-ticket?code=${viewingTicket.ticketCode}`} size={100} />
-                          <span className="text-[8px] font-mono text-gray-800 font-bold mt-1 tracking-widest uppercase">
-                            {viewingTicket.ticketCode}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="pt-3 border-t border-white/10 flex items-center justify-between">
-                        <button
-                          onClick={() => window.print()}
-                          className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-mono font-bold flex items-center gap-2 cursor-pointer transition-all"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                          <span>Print Event Pass</span>
-                        </button>
-                        <span className="text-[10px] font-mono text-gray-400">
-                          Verified S-CODERS Security Key
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
                   {/* 10. Event Photos Gallery (Isolated to this Event) */}
                   <div className="border-t border-white/10 pt-8">
                     <div className="flex items-center justify-between mb-4">
@@ -2291,113 +2253,6 @@ export default function Events() {
                       </div>
                     )}
                   </div>
-                </div>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* FULLSCREEN TICKET PASS MODAL */}
-      <AnimatePresence>
-        {viewingTicket && (
-          <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/85 backdrop-blur-md overflow-y-auto">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              className="bg-brand-card border-2 border-brand-teal rounded-3xl max-w-lg w-full p-6 sm:p-8 relative shadow-2xl overflow-hidden my-auto"
-            >
-              {/* Prominent Red ❌ Close Button */}
-              <button
-                onClick={() => setViewingTicket(null)}
-                title="Close Ticket Pass ❌"
-                className="absolute top-4 right-4 z-40 p-2.5 bg-red-500/20 hover:bg-red-600 text-white rounded-full border border-red-500/50 shadow-xl cursor-pointer transition-all flex items-center justify-center group"
-              >
-                <X className="w-5 h-5 text-red-400 group-hover:text-white" />
-              </button>
-
-              <div className="text-center space-y-6">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-teal/20 text-brand-teal text-[10px] font-mono font-bold uppercase tracking-widest border border-brand-teal/30">
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Verified S-CODERS Entry Ticket</span>
-                </div>
-
-                <h3 className="text-xl font-display font-black text-white">
-                  {viewingTicket.eventName}
-                </h3>
-
-                <div className="bg-black/60 border border-white/10 p-4 rounded-2xl text-left space-y-3 font-mono text-xs">
-                  <div className="flex justify-between border-b border-white/10 pb-2">
-                    <span className="text-gray-500">Participant:</span>
-                    <span className="text-white font-bold">{viewingTicket.participantName}</span>
-                  </div>
-                  <div className="flex justify-between border-b border-white/10 pb-2">
-                    <span className="text-gray-500">Email:</span>
-                    <span className="text-gray-300">{viewingTicket.participantEmail}</span>
-                  </div>
-                  <div className="flex justify-between border-b border-white/10 pb-2">
-                    <span className="text-gray-500">Date & Day:</span>
-                    <span className="text-white">{viewingTicket.eventDate} ({viewingTicket.eventDay})</span>
-                  </div>
-                  <div className="flex justify-between border-b border-white/10 pb-2">
-                    <span className="text-gray-500">Timing:</span>
-                    <span className="text-white">{viewingTicket.eventTime}</span>
-                  </div>
-                  <div className="flex justify-between border-b border-white/10 pb-2">
-                    <span className="text-gray-500">Location:</span>
-                    <span className="text-white truncate max-w-[200px]">{viewingTicket.eventLocation}</span>
-                  </div>
-                  <div className="flex justify-between border-b border-white/10 pb-2">
-                    <span className="text-gray-500">Ticket Code:</span>
-                    <span className="text-brand-teal font-black">{viewingTicket.ticketCode}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-500">Amount Paid:</span>
-                    <span className="text-emerald-400 font-bold">
-                      {viewingTicket.amountPaid === 0 ? 'FREE' : `₹${viewingTicket.amountPaid} INR`}
-                    </span>
-                  </div>
-                </div>
-
-                {/* QR Code */}
-                <div className="bg-white p-4 rounded-2xl max-w-[180px] mx-auto flex flex-col items-center">
-                  <QrCode className="w-28 h-28 text-black" />
-                  <span className="text-[9px] font-mono text-gray-900 font-bold mt-1">
-                    {viewingTicket.ticketCode}
-                  </span>
-                </div>
-
-                <div className="flex flex-col sm:flex-row gap-3 pt-2">
-                  <button
-                    onClick={() => {
-                      navigator.clipboard.writeText(viewingTicket.ticketCode);
-                      setCopiedCode(true);
-                      setTimeout(() => setCopiedCode(false), 2000);
-                    }}
-                    className="flex-1 py-2.5 bg-white/10 hover:bg-white/20 text-white font-mono text-xs font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-all"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>{copiedCode ? 'Code Copied!' : 'Copy Code'}</span>
-                  </button>
-                  <button
-                    onClick={() => window.print()}
-                    className="flex-1 py-2.5 bg-brand-teal text-brand-dark font-mono text-xs font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer hover:bg-white transition-all"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>Print Ticket</span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      setTicketToDelete(viewingTicket);
-                      setShowDeleteConfirmModal(true);
-                    }}
-                    className="py-2.5 px-4 bg-red-500/20 hover:bg-red-600 text-red-300 hover:text-white border border-red-500/40 rounded-xl font-mono text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
-                    title="Delete Ticket"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Delete</span>
-                  </button>
                 </div>
               </div>
             </motion.div>
@@ -3137,11 +2992,24 @@ export default function Events() {
         )}
       </AnimatePresence>
 
-      {/* Official S-CODERS Dispatch Email Popup Notification Modal */}
+      {/* Official S-CODERS Unified Event Ticket & Dispatch Modal */}
       <EmailNotificationModal
         isOpen={showEmailNotice}
         onClose={() => setShowEmailNotice(false)}
         data={emailNoticeData}
+        onEmailStatusUpdate={(status) =>
+          setEmailNoticeData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  realEmailDelivered: status.realEmailDelivered,
+                  deliveryMode: status.deliveryMode,
+                  emailError: status.emailError,
+                  previewUrl: status.previewUrl || prev.previewUrl,
+                }
+              : prev
+          )
+        }
       />
 
       {/* Official Razorpay Gateway Modal */}
