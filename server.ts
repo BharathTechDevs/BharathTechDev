@@ -1875,29 +1875,57 @@ function getDepartmentApprovedEmailHtml({
   `;
 }
 
+function resolveServerPort(isProduction: boolean): number {
+  const argv = process.argv.slice(2);
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--port" && argv[i + 1]) {
+      const parsed = Number(argv[i + 1]);
+      if (Number.isInteger(parsed) && parsed > 0) return parsed;
+    } else if (arg.startsWith("--port=")) {
+      const parsed = Number(arg.split("=")[1]);
+      if (Number.isInteger(parsed) && parsed > 0) return parsed;
+    }
+  }
+  const envPort = Number(process.env.PORT || 0);
+  const nginxPort = Number(process.env.NGINX_PORT || 0);
+  if (!isProduction && envPort > 0 && nginxPort > 0 && envPort === nginxPort) {
+    return Number(process.env.DEFAULT_APP_PORT || 3000);
+  }
+  return envPort > 0 ? envPort : Number(process.env.DEFAULT_APP_PORT || 3000);
+}
+
 async function startServer() {
   const app = express();
   const isProduction = process.env.NODE_ENV === "production" || (typeof __filename !== "undefined" && __filename.includes("dist"));
-  const PORT = Number(process.env.PORT || 3000);
+  const PORT = resolveServerPort(isProduction);
 
+  app.set("trust proxy", 1);
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ extended: true, limit: "50mb" }));
 
   // Safe lazy initializer for Gemini Client
   let aiClient: GoogleGenAI | null = null;
+  let aiClientKey = "";
   function getGeminiClient(): GoogleGenAI {
-    if (!aiClient) {
-      const apiKey = process.env.GEMINI_API_KEY;
-      if (!apiKey) {
-        throw new Error("GEMINI_API_KEY is not defined in environment variables. Please provide it via the Secrets panel in AI Studio.");
-      }
+    const apiKey = (
+      process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      process.env.API_KEY ||
+      ""
+    ).trim();
+    if (!apiKey) {
+      throw new Error("GEMINI_API_KEY is not defined in environment variables. Please provide it via the Secrets panel in AI Studio.");
+    }
+    if (!aiClient || aiClientKey !== apiKey) {
+      aiClientKey = apiKey;
       aiClient = new GoogleGenAI({
-        apiKey: apiKey,
+        apiKey,
         httpOptions: {
           headers: {
-            'User-Agent': 'aistudio-build',
-          }
-        }
+            "User-Agent": "aistudio-build",
+          },
+        },
       });
     }
     return aiClient;
@@ -1932,7 +1960,7 @@ async function startServer() {
       const { businessType, monthlyBudget, primaryObjective, targetAudience } = req.body || {};
       const ai = getGeminiClient();
       const response = await ai.models.generateContent({
-        model: "models/gemini-2.5-flash",
+        model: "gemini-4-hydrogen",
         contents: `Act as the S-CODERS AI Marketing Growth Advisor. Analyze this client profile:
         - Business Type: ${businessType || 'SaaS Tech'}
         - Monthly Budget: ₹${monthlyBudget || '50000'}
@@ -1952,7 +1980,7 @@ async function startServer() {
       const { competitorName, competitorWebsite } = req.body || {};
       const ai = getGeminiClient();
       const response = await ai.models.generateContent({
-        model: "models/gemini-2.5-flash",
+        model: "gemini-4-hydrogen",
         contents: `Act as S-CODERS Competitor Intelligence AI. Perform a simulated competitive audit for competitor "${competitorName || 'Competitor'}" (${competitorWebsite || 'https://example.com'}).
         Identify content frequency gaps, SEO keyword opportunities, ad positioning weaknesses, and actionable differentiation strategies for our client to outrank them.`,
       });
@@ -1967,7 +1995,7 @@ async function startServer() {
       const { brandName, contentType, tone, topic } = req.body || {};
       const ai = getGeminiClient();
       const response = await ai.models.generateContent({
-        model: "models/gemini-2.5-flash",
+        model: "gemini-4-hydrogen",
         contents: `Act as S-CODERS AI Automatic Content Studio. Create elite marketing content for brand "${brandName || 'S-CODERS'}".
         - Content Type: ${contentType || 'Instagram Reel Script / Caption'}
         - Tone: ${tone || 'Professional, modern and engaging'}
@@ -1986,7 +2014,7 @@ async function startServer() {
       const { budget, duration, objective } = req.body || {};
       const ai = getGeminiClient();
       const response = await ai.models.generateContent({
-        model: "models/gemini-2.5-flash",
+        model: "gemini-4-hydrogen",
         contents: `Act as S-CODERS AI Campaign Simulator. Simulate campaign performance based on:
         - Budget: ₹${budget || '50000'}
         - Duration: ${duration || '30 Days'}
@@ -2005,7 +2033,7 @@ async function startServer() {
       const { text, targetLanguage } = req.body || {};
       const ai = getGeminiClient();
       const response = await ai.models.generateContent({
-        model: "models/gemini-2.5-flash",
+        model: "gemini-4-hydrogen",
         contents: `Act as S-CODERS Multi-Language Marketing Generator. Translate and culturally localize the following marketing copy into ${targetLanguage || 'Kannada'}, ensuring appropriate regional phrasing and festival marketing tone:
         "${text || 'Grow your business with S-CODERS custom AI agents and multi-channel marketing.'}"`,
       });
@@ -10877,7 +10905,7 @@ RESPONSE GUIDELINES:
       });
 
       const response = await client.models.generateContent({
-        model: "gemini-3.8-flash",
+        model: "gemini-4-hydrogen",
         contents: contents,
         config: {
           systemInstruction: systemInstruction,
@@ -10893,25 +10921,39 @@ RESPONSE GUIDELINES:
   });
 
   // Vite Integration & Fallback Handling
-  if (!isProduction) {
-    const vite = await createViteServer({
-      server: { middlewareMode: true, allowedHosts: true, hmr: false },
+  const attachViteMiddleware = () => {
+    const vitePromise = createViteServer({
+      server: { middlewareMode: true, allowedHosts: true, hmr: false, ws: false },
       appType: "spa",
     });
-    app.use(vite.middlewares);
+
+    app.use((req, res, next) => {
+      if (req.originalUrl.startsWith("/api")) return next();
+      vitePromise
+        .then((vite) => vite.middlewares(req, res, next))
+        .catch(next);
+    });
 
     app.get("*", async (req, res, next) => {
       if (req.originalUrl.startsWith("/api")) return next();
       try {
+        const vite = await vitePromise;
         const url = req.originalUrl;
         let template = fs.readFileSync(path.resolve(process.cwd(), "index.html"), "utf-8");
         template = await vite.transformIndexHtml(url, template);
         res.status(200).set({ "Content-Type": "text/html" }).end(template);
       } catch (e: any) {
-        vite.ssrFixStacktrace(e);
+        try {
+          const vite = await vitePromise;
+          vite.ssrFixStacktrace(e);
+        } catch {}
         next(e);
       }
     });
+  };
+
+  if (!isProduction) {
+    attachViteMiddleware();
   } else {
     const distPath = path.join(process.cwd(), "dist");
     const publicPath = path.join(process.cwd(), "public");
@@ -10925,22 +10967,7 @@ RESPONSE GUIDELINES:
         res.sendFile(path.join(distPath, "index.html"));
       });
     } else {
-      // Fallback if dist build is missing
-      const vite = await createViteServer({
-        server: { middlewareMode: true, allowedHosts: true, hmr: false },
-        appType: "spa",
-      });
-      app.use(vite.middlewares);
-      app.get("*", async (req, res, next) => {
-        if (req.originalUrl.startsWith("/api")) return next();
-        try {
-          let template = fs.readFileSync(path.resolve(process.cwd(), "index.html"), "utf-8");
-          template = await vite.transformIndexHtml(req.originalUrl, template);
-          res.status(200).set({ "Content-Type": "text/html" }).end(template);
-        } catch (e: any) {
-          next(e);
-        }
-      });
+      attachViteMiddleware();
     }
   }
 

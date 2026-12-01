@@ -8,7 +8,8 @@ import {
 } from 'firebase/auth';
 import {
   getFirestore,
-  initializeFirestore,
+  disableNetwork,
+  enableNetwork,
   doc,
   getDoc,
   getDocFromServer,
@@ -20,28 +21,12 @@ import {
   getDocs,
   serverTimestamp,
   Timestamp,
-  Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
-function createFirestoreClient(): Firestore {
-  if (typeof window === 'undefined') {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
-  }
-  try {
-    return initializeFirestore(
-      app,
-      { experimentalForceLongPolling: true },
-      firebaseConfig.firestoreDatabaseId
-    );
-  } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
-  }
-}
-
-export const db = createFirestoreClient();
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -102,24 +87,62 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+let connectionTestPromise: Promise<void> | null = null;
+
+async function isFirestoreRestReachable(): Promise<boolean> {
+  if (typeof fetch !== 'function') return false;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      firebaseConfig.projectId
+    )}/databases/${encodeURIComponent(
+      firebaseConfig.firestoreDatabaseId
+    )}/documents/test/connection?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
+    const res = await fetch(url, { method: 'GET', signal: controller.signal });
+    clearTimeout(timer);
+    // 200 (found) or 403 (PERMISSION_DENIED from active security rules) proves the project/database config is live.
+    return res.status === 200 || res.status === 403;
+  } catch {
+    return false;
+  }
+}
+
 export async function testConnection(): Promise<void> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return;
   }
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      try {
-        await getDocFromServer(doc(db, 'test', 'connection'));
-      } catch (retryError) {
-        if (retryError instanceof Error && retryError.message.includes('the client is offline')) {
-          console.error('Please check your Firebase configuration — Firestore client is offline.');
+  if (connectionTestPromise) {
+    return connectionTestPromise;
+  }
+  connectionTestPromise = (async () => {
+    try {
+      await getDocFromServer(doc(db, 'test', 'connection'));
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('the client is offline')) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        try {
+          await disableNetwork(db);
+          await enableNetwork(db);
+          await getDocFromServer(doc(db, 'test', 'connection'));
+        } catch (retryError) {
+          if (retryError instanceof Error && retryError.message.includes('the client is offline')) {
+            const restReachable = await isFirestoreRestReachable();
+            if (restReachable) {
+              console.warn(
+                'Firestore realtime stream could not connect within 10s, though the database endpoint is reachable. Operating with local fallback until realtime stream recovers.'
+              );
+            } else {
+              console.error('Please check your Firebase configuration — Firestore client is offline.');
+            }
+          }
         }
       }
     }
-  }
+  })().finally(() => {
+    connectionTestPromise = null;
+  });
+  return connectionTestPromise;
 }
 
 export interface CloudRegistrationRecord {
