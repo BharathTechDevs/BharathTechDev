@@ -4,7 +4,8 @@ import {
   Send, User, Star, CheckCircle, ArrowRight, Edit2, Save, X, Plus, Minus,
   Lock, Key, Copy, Code, Terminal, Download, Play, MessageCircle, Eye, Shield, Check, RefreshCw,
   ShieldCheck, CreditCard, Wallet, Upload, Clock, Wrench, BookOpen, Cpu, CheckSquare, HelpCircle,
-  ExternalLink, Linkedin, Github, Phone, Mail, AlertTriangle, CheckCircle2, Trash2, CalendarX2
+  ExternalLink, Linkedin, Github, Phone, Mail, AlertTriangle, CheckCircle2, Trash2, CalendarX2,
+  QrCode, AlertCircle
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import MarqueeTicker from './MarqueeTicker';
@@ -13,8 +14,16 @@ import { getDynamicWorkshops, saveDynamicWorkshops } from '../utils/dynamicData'
 import { WorkshopComment, WorkshopEvent, AppUser } from '../types';
 import { DatabaseEngine, WorkshopRegistration, PaymentTransaction, ChatConversation, FileRecord } from '../utils/dbEngine';
 import RazorpayModal, { RazorpayPaymentSuccessData } from './RazorpayModal';
+import PhonePeScannerCard from './PhonePeScannerCard';
 import EmailNotificationModal, { EmailNotificationData } from './EmailNotificationModal';
-import { getActiveMerchantUpi, DEFAULT_BHUVAN_UPI } from '../utils/paymentLinks';
+import {
+  getActiveMerchantUpi,
+  getBankingNameForUpi,
+  openUpiApp,
+  getPhoneNumberForUpi,
+  DEFAULT_BHUVAN_UPI,
+  DEFAULT_SHREYAS_UPI,
+} from '../utils/paymentLinks';
 import { getLeaderPhoto } from '../utils/leaderPhotos';
 import { 
   downloadN8nWorkflowBlueprint, 
@@ -161,6 +170,11 @@ export default function Workshops({ onBookWorkshop }: WorkshopsProps) {
   const [payTicketsCount, setPayTicketsCount] = useState(1);
   const [isProcessing, setIsProcessing] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [wkspPaymentTab, setWkspPaymentTab] = useState<'upi' | 'razorpay'>('upi');
+  const [wkspUpiRef, setWkspUpiRef] = useState('');
+  const [activeMerchantUpi, setActiveMerchantUpi] = useState<string>(() => getActiveMerchantUpi());
+  const [copiedUpi, setCopiedUpi] = useState(false);
+  const [copiedPhone, setCopiedPhone] = useState(false);
 
   // Razorpay Gateway Modal Integration States (Active Payment Method)
   const [showRazorpayModal, setShowRazorpayModal] = useState(false);
@@ -463,11 +477,148 @@ export default function TenantDashboard() {
     }
   }, [selectedWorkshopId]);
 
-  // Handle key creation & registration (starts Razorpay payment flow)
-  const handleRegisterWorkshop = (e: React.FormEvent) => {
+  // Single confirmed Workshop Registration launcher (used by on-screen Register & Pay AND Register New Pass)
+  const openWorkshopRegistrationForm = async (tickets = seatCount) => {
+    setPaymentError(null);
+    setManualKeyError(null);
+    setRegSuccessKey(null);
+    setWkspUpiRef('');
+    setPayTicketsCount(Math.max(1, tickets || 1));
+
+    const localWin = evaluateRegistrationWindow({
+      section: 'workshop',
+      itemId: activeWorkshop.id,
+      itemTitle: activeWorkshop.title,
+      startDate: activeWorkshop.registrationStartDate,
+      endDate: activeWorkshop.registrationEndDate,
+      registrationStatus: activeWorkshop.registrationStatus,
+      nowMs: getAuthoritativeNowMs(),
+    });
+    if (!localWin.allowed) {
+      setClosedModalEval(localWin);
+      setShowClosedModal(true);
+      return;
+    }
+
+    setRegMode('register');
+    setShowRegModal(true);
+
+    const serverWin = await checkServerRegistrationWindow({
+      section: 'workshop',
+      itemId: activeWorkshop.id,
+      itemTitle: activeWorkshop.title,
+      startDate: activeWorkshop.registrationStartDate,
+      endDate: activeWorkshop.registrationEndDate,
+      registrationStatus: activeWorkshop.registrationStatus,
+    });
+    setWindowTickNowMs(getAuthoritativeNowMs());
+    if (!serverWin.allowed) {
+      setShowRegModal(false);
+      setClosedModalEval(serverWin);
+      setShowClosedModal(true);
+    }
+  };
+
+  // Handle single confirmed Workshop Registration submission (Free or Razorpay Gateway)
+  const handleRegisterWorkshop = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!regName || !regEmail || !regRole) return;
+    if (isProcessing) return;
+    const cleanName = regName.trim();
+    const cleanEmail = regEmail.trim().toLowerCase();
+    const cleanPhone = regPhone.trim();
+    const cleanRole = regRole.trim() || 'Developer';
+
+    if (!cleanName || !cleanEmail || !cleanEmail.includes('@') || !cleanRole) {
+      setPaymentError('Please enter your full name, valid email address, and role/college.');
+      return;
+    }
+
+    const totalAmount = Math.max(0, Number(activeWorkshop.price ?? 1499)) * Math.max(1, payTicketsCount);
+    if (totalAmount === 0) {
+      setIsProcessing(true);
+      setPaymentError(null);
+      const uniq = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      await mintAndCompleteWorkshopRegistration(
+        cleanName,
+        cleanEmail,
+        cleanRole,
+        0,
+        'Free Workshop Pass',
+        `FREE_PASS_${uniq}`,
+        `FREE_ORD_${uniq}`
+      );
+      return;
+    }
+
+    if (wkspPaymentTab === 'upi') {
+      await handleDirectUpiWorkshopRegistration();
+      return;
+    }
+
+    if (cleanPhone.replace(/\D/g, '').length < 10) {
+      setPaymentError('Please enter a valid 10-digit mobile / WhatsApp number.');
+      return;
+    }
+
     handleInitiateRazorpayWorkshop();
+  };
+
+  // Direct UPI QR + UTR verified registration inside the single confirmed Workshop form
+  const handleDirectUpiWorkshopRegistration = async () => {
+    if (isProcessing) return;
+    const cleanName = regName.trim();
+    const cleanEmail = regEmail.trim().toLowerCase();
+    const cleanPhone = regPhone.trim();
+    const cleanRole = regRole.trim() || 'Developer';
+    const cleanUtr = wkspUpiRef.trim();
+
+    if (!cleanName || !cleanEmail || !cleanEmail.includes('@') || !cleanRole) {
+      setPaymentError('Please fill in your full name, valid email address, and role/college first.');
+      return;
+    }
+    if (cleanPhone.replace(/\D/g, '').length < 10) {
+      setPaymentError('Please enter your 10-digit mobile / WhatsApp number.');
+      return;
+    }
+    if (cleanUtr.length < 8) {
+      setPaymentError('Please enter your 12-digit UPI Reference / UTR Number (or click Auto-Fill Demo UTR to test).');
+      return;
+    }
+
+    setIsProcessing(true);
+    setPaymentError(null);
+
+    const serverWin = await checkServerRegistrationWindow({
+      section: 'workshop',
+      itemId: activeWorkshop.id,
+      itemTitle: activeWorkshop.title,
+      startDate: activeWorkshop.registrationStartDate,
+      endDate: activeWorkshop.registrationEndDate,
+      registrationStatus: activeWorkshop.registrationStatus,
+    });
+    setWindowTickNowMs(getAuthoritativeNowMs());
+    if (!serverWin.allowed) {
+      setIsProcessing(false);
+      setShowRegModal(false);
+      setPaymentError(serverWin.message);
+      setClosedModalEval(serverWin);
+      setShowClosedModal(true);
+      return;
+    }
+
+    const totalAmount = Math.max(0, Number(activeWorkshop.price ?? 1499)) * Math.max(1, payTicketsCount);
+    const upiPayId = `UPI_UTR_${cleanUtr}`;
+    const upiOrdId = `ORD_UPI_${Date.now()}`;
+
+    await mintAndCompleteWorkshopRegistration(
+      cleanName,
+      cleanEmail,
+      cleanRole,
+      totalAmount,
+      `Direct UPI (${activeMerchantUpi})`,
+      upiPayId,
+      upiOrdId
+    );
   };
 
   const mintAndCompleteWorkshopRegistration = async (
@@ -491,133 +642,141 @@ export default function TenantDashboard() {
     let emailPreviewUrl: string | undefined;
     let regData: any = null;
 
+    setIsProcessing(true);
     try {
-      const regRes = await fetch('/api/registrations/register-and-notify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          section: 'workshop',
-          itemId: activeWorkshop.id,
-          itemTitle: activeWorkshop.title,
-          clientName: safeName,
-          clientEmail: safeEmail,
-          clientPhone: regPhone,
-          clientRole: safeRole,
-          amount: totalAmount,
-          paymentStatus: 'VERIFIED',
-          paymentId: txnId,
-          orderId: verifiedOrderId || razorpayOrderData?.orderId,
-          metadata: {
-            date: activeWorkshop.date,
-            time: (activeWorkshop as any).time || (activeWorkshop as any).startTime || '10:00 AM IST',
-            location: activeWorkshop.location,
-            registrationStartDate: activeWorkshop.registrationStartDate,
-            registrationEndDate: activeWorkshop.registrationEndDate,
-            registrationStatus: activeWorkshop.registrationStatus,
-          },
-          actionUrl: buildPublicShareUrl('/?view=workshops'),
-        }),
-      });
-      if (regRes.status === 403) {
-        const errData = await regRes.json().catch(() => ({}));
-        if (errData?.registrationClosed) {
-          setShowRegModal(false);
-          setPaymentError(errData.error || 'Workshop registration deadline has expired.');
-          setClosedModalEval(errData.windowStatus || activeWorkshopWindow);
-          setShowClosedModal(true);
+      try {
+        const regRes = await fetch('/api/registrations/register-and-notify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            section: 'workshop',
+            itemId: activeWorkshop.id,
+            itemTitle: activeWorkshop.title,
+            clientName: safeName,
+            clientEmail: safeEmail,
+            clientPhone: regPhone,
+            clientRole: safeRole,
+            amount: totalAmount,
+            paymentStatus: 'VERIFIED',
+            paymentId: txnId,
+            orderId: verifiedOrderId || razorpayOrderData?.orderId,
+            idempotencyKey: `wksp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            metadata: {
+              date: activeWorkshop.date,
+              time: (activeWorkshop as any).time || (activeWorkshop as any).startTime || '10:00 AM IST',
+              location: activeWorkshop.location,
+              paymentMethod: payMethod,
+              registrationStartDate: activeWorkshop.registrationStartDate,
+              registrationEndDate: activeWorkshop.registrationEndDate,
+              registrationStatus: activeWorkshop.registrationStatus,
+            },
+            actionUrl: buildPublicShareUrl('/?view=workshops'),
+          }),
+        });
+        if (regRes.status === 403) {
+          const errData = await regRes.json().catch(() => ({}));
+          if (errData?.registrationClosed) {
+            setShowRegModal(false);
+            setPaymentError(errData.error || 'Workshop registration deadline has expired.');
+            setClosedModalEval(errData.windowStatus || activeWorkshopWindow);
+            setShowClosedModal(true);
+            return;
+          }
+        }
+        regData = await regRes.json().catch(() => ({}));
+        if (!regRes.ok || !regData?.success || !regData?.uid) {
+          setPaymentError(
+            regData?.error || 'Could not finalize workshop registration in database. Please try again.'
+          );
           return;
         }
-      }
-      regData = await regRes.json().catch(() => ({}));
-      if (!regRes.ok || !regData?.success || !regData?.uid) {
-        setPaymentError(
-          regData?.error || 'Could not finalize workshop registration in database. Please try again.'
-        );
+
+        generatedKey = String(regData.uid).trim().toUpperCase();
+        validUntil = regData.validUntil || regData.record?.validUntil;
+        emailDeliveryMode = regData.deliveryMode;
+        emailRealDelivered = Boolean(regData.realEmailDelivered);
+        emailDeliveryError = regData.emailError;
+        emailPreviewUrl = regData.previewUrl;
+      } catch (apiErr: any) {
+        setPaymentError(apiErr?.message || 'Unable to reach registration server. Please check your connection.');
         return;
       }
 
-      generatedKey = String(regData.uid).trim().toUpperCase();
-      validUntil = regData.validUntil || regData.record?.validUntil;
-      emailDeliveryMode = regData.deliveryMode;
-      emailRealDelivered = Boolean(regData.realEmailDelivered);
-      emailDeliveryError = regData.emailError;
-      emailPreviewUrl = regData.previewUrl;
-    } catch (apiErr: any) {
-      setPaymentError(apiErr?.message || 'Unable to reach registration server. Please check your connection.');
-      return;
-    }
+      // 1. Sync client display profile cleanly without writing passwords locally
+      if (!currentUser || currentUser.email?.toLowerCase() !== safeEmail) {
+        const syncedUser: AppUser = {
+          uid: regData?.clientAccount?.uid || `client-${Date.now()}`,
+          name: regData?.clientAccount?.name || safeName,
+          email: safeEmail,
+          role: 'client',
+          company: regData?.clientAccount?.company || safeRole || 'Independent Client',
+          phone: regData?.clientAccount?.phone || regPhone || 'Not Specified',
+          createdAt: regData?.clientAccount?.createdAt || new Date().toISOString()
+        };
+        localStorage.setItem('scoders_user', JSON.stringify(syncedUser));
+        setCurrentUser(syncedUser);
+      }
 
-    // 1. Sync client display profile cleanly without writing passwords locally
-    if (!currentUser || currentUser.email?.toLowerCase() !== safeEmail) {
-      const syncedUser: AppUser = {
-        uid: regData?.clientAccount?.uid || `client-${Date.now()}`,
-        name: regData?.clientAccount?.name || safeName,
-        email: safeEmail,
-        role: 'client',
-        company: regData?.clientAccount?.company || safeRole || 'Independent Client',
-        phone: regData?.clientAccount?.phone || regPhone || 'Not Specified',
-        createdAt: regData?.clientAccount?.createdAt || new Date().toISOString()
+      // 2. Hydrate authoritative server database records + session unlock state
+      DatabaseEngine.hydrateVerifiedRecord(regData?.record, regData?.hydrated);
+
+      const mockChatId = regData?.hydrated?.workshopRegistration?.chatId || regData?.record?.chatId || `chat-wksp-${generatedKey}`;
+      const newKeys = {
+        ...registeredKeys,
+        [activeWorkshop.id]: {
+          key: generatedKey,
+          name: safeName,
+          email: safeEmail,
+          phone: regPhone,
+          role: safeRole,
+          tickets: payTicketsCount,
+          totalPaid: totalAmount,
+          chatId: mockChatId,
+          timestamp: new Date().toLocaleDateString()
+        }
       };
-      localStorage.setItem('scoders_user', JSON.stringify(syncedUser));
-      setCurrentUser(syncedUser);
+
+      setRegisteredKeys(newKeys);
+      localStorage.setItem('scoders_registered_workshops', JSON.stringify(newKeys));
+      setWkspUpiRef('');
+      setRegSuccessKey(generatedKey);
+      window.dispatchEvent(new Event('scoders_auth_change'));
+      window.dispatchEvent(new Event('scoders_sessions_change'));
+      window.dispatchEvent(new Event('scoders_registered_workshops_changed'));
+
+      // Close the drawer modal immediately so the confirmation + Gmail delivery modal pops cleanly
+      setShowRegModal(false);
+
+      // Pop up the official Email Notification Confirmation Modal with this workshop's dedicated WhatsApp group
+      const activeWaGroup = getWorkshopWhatsappGroup(activeWorkshop, generatedKey);
+      setEmailNoticeData({
+        type: 'workshop',
+        recipientEmail: safeEmail,
+        recipientName: safeName,
+        subject: `🎓 Workshop Confirmed & Payment Verified - S-CODERS UID (${generatedKey})`,
+        title: activeWorkshop.title,
+        uniqueKey: generatedKey,
+        validUntil,
+        deliveryMode: emailDeliveryMode,
+        realEmailDelivered: emailRealDelivered,
+        emailError: emailDeliveryError,
+        previewUrl: emailPreviewUrl,
+        whatsappGroupLink: activeWaGroup.href,
+        whatsappGroupName: activeWaGroup.groupName,
+        messageText: emailRealDelivered
+          ? `Your payment has been verified and an official email from scoders82@gmail.com has been delivered directly to ${safeEmail} containing your workshop details, rules & regulations, and Unique Registration Code (${generatedKey}).`
+          : `Your payment has been verified and your registration email from scoders82@gmail.com with workshop details, rules & regulations, and Unique Registration Code (${generatedKey}) is ready for ${safeEmail}.`,
+        amount: totalAmount,
+        actionText: "Enter Workshop & Sandbox",
+        onAction: () => {
+          setShowEmailNotice(false);
+          setActiveWorkspaceWorkshop(activeWorkshop);
+        }
+      });
+      setShowEmailNotice(true);
+    } finally {
+      setIsProcessing(false);
     }
-
-    // 2. Hydrate authoritative server database records + session unlock state
-    DatabaseEngine.hydrateVerifiedRecord(regData?.record, regData?.hydrated);
-
-    const mockChatId = regData?.hydrated?.workshopRegistration?.chatId || regData?.record?.chatId || `chat-wksp-${generatedKey}`;
-    const newKeys = {
-      ...registeredKeys,
-      [activeWorkshop.id]: {
-        key: generatedKey,
-        name: safeName,
-        email: safeEmail,
-        phone: regPhone,
-        role: safeRole,
-        tickets: payTicketsCount,
-        totalPaid: totalAmount,
-        chatId: mockChatId,
-        timestamp: new Date().toLocaleDateString()
-      }
-    };
-
-    setRegisteredKeys(newKeys);
-    localStorage.setItem('scoders_registered_workshops', JSON.stringify(newKeys));
-    setRegSuccessKey(generatedKey);
-    window.dispatchEvent(new Event('scoders_auth_change'));
-    window.dispatchEvent(new Event('scoders_sessions_change'));
-    window.dispatchEvent(new Event('scoders_registered_workshops_changed'));
-
-    // 6. Close the drawer modal immediately
-    setShowRegModal(false);
-
-    // 7. Pop up the official Email Notification Confirmation Modal with this workshop's dedicated WhatsApp group
-    const activeWaGroup = getWorkshopWhatsappGroup(activeWorkshop, generatedKey);
-    setEmailNoticeData({
-      type: 'workshop',
-      recipientEmail: safeEmail,
-      recipientName: safeName,
-      subject: `🎓 Workshop Confirmed & Payment Verified - S-CODERS UID (${generatedKey})`,
-      title: activeWorkshop.title,
-      uniqueKey: generatedKey,
-      validUntil,
-      deliveryMode: emailDeliveryMode,
-      realEmailDelivered: emailRealDelivered,
-      emailError: emailDeliveryError,
-      previewUrl: emailPreviewUrl,
-      whatsappGroupLink: activeWaGroup.href,
-      whatsappGroupName: activeWaGroup.groupName,
-      messageText: emailRealDelivered
-        ? `Your payment has been verified and an official email from scoders82@gmail.com has been delivered directly to ${safeEmail} containing your workshop details, rules & regulations, and Unique Registration Code (${generatedKey}).`
-        : `Your payment has been verified and your registration email from scoders82@gmail.com with workshop details, rules & regulations, and Unique Registration Code (${generatedKey}) is ready for ${safeEmail}.`,
-      amount: totalAmount,
-      actionText: "Enter Workshop & Sandbox",
-      onAction: () => {
-        setShowEmailNotice(false);
-        setActiveWorkspaceWorkshop(activeWorkshop);
-      }
-    });
-    setShowEmailNotice(true);
   };
 
   const handleInitiateRazorpayWorkshop = async () => {
@@ -656,6 +815,7 @@ export default function TenantDashboard() {
           workshopId: activeWorkshop.id,
           amount: totalAmount,
           currency: 'INR',
+          forceNewOrder: true,
           receipt: `wksp_${activeWorkshop.id}_${Date.now()}`,
           notes: {
             section: 'workshop',
@@ -1898,6 +2058,15 @@ export default function TenantDashboard() {
                             <Mail className={`w-3.5 h-3.5 ${resendingWkspEmail ? 'animate-pulse' : ''}`} />
                             <span>{resendingWkspEmail ? 'Sending...' : 'Resend Email'}</span>
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => openWorkshopRegistrationForm(seatCount)}
+                            className="px-3 py-2 bg-brand-teal/15 hover:bg-brand-teal hover:text-brand-dark rounded-xl text-brand-teal transition-all cursor-pointer border border-brand-teal/30 flex items-center gap-1.5 text-xs font-mono font-bold"
+                            title="Register another pass & receive a fresh Unique Code + Email"
+                          >
+                            <Key className="w-3.5 h-3.5" />
+                            <span>Register New Pass</span>
+                          </button>
                           <span className="px-3 py-2 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 rounded-xl font-mono text-[10px] uppercase font-bold flex items-center gap-1.5">
                             <ShieldCheck className="w-3.5 h-3.5" />
                             Pass Active
@@ -2091,10 +2260,8 @@ export default function TenantDashboard() {
                         
                         <div className="flex flex-col sm:flex-row justify-center gap-3 pt-2">
                           <button
-                            onClick={() => {
-                              setPayTicketsCount(seatCount);
-                              handleInitiateRazorpayWorkshop();
-                            }}
+                            type="button"
+                            onClick={() => openWorkshopRegistrationForm(seatCount)}
                             className={`px-6 py-3 font-display font-black text-xs uppercase tracking-wider rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2 shadow-lg shadow-black/40 ${
                               activeWorkshopWindow.allowed
                                 ? 'bg-[#521714] hover:bg-[#681e1a] active:bg-[#401210] text-[#ffded9]'
@@ -2118,15 +2285,18 @@ export default function TenantDashboard() {
                             )}
                           </button>
                           <button
+                            type="button"
                             onClick={() => {
                               setShowRegModal(true);
                               setRegMode('enterKey');
                               setRegSuccessKey(null);
+                              setManualKeyError(null);
+                              setPaymentError(null);
                             }}
                             className="px-4 py-2.5 bg-white/5 border border-white/10 text-gray-400 hover:text-white hover:bg-white/10 rounded-xl font-mono text-xs uppercase font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5"
                           >
                             <Eye className="w-4 h-4" />
-                            Enter Existing Pass Key
+                            Verify Pass Key / Recover UID
                           </button>
                         </div>
 
@@ -2760,58 +2930,91 @@ export default function TenantDashboard() {
                     </button>
                   </div>
                 ) : (
-                  // FORM STATE
+                  // FORM STATE — Strictly ONE confirmed registration form OR Existing Pass / UID Recovery access panel
                   <div>
-                    <div className="flex items-center gap-3 mb-5">
-                      <div className="p-2 bg-brand-teal/10 rounded-2xl border border-brand-teal/20 text-brand-teal">
-                        <Key className="w-5 h-5" />
+                    <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+                      <div className="flex items-center gap-3">
+                        <div className="p-2 bg-brand-teal/10 rounded-2xl border border-brand-teal/20 text-brand-teal">
+                          <Key className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <span className="text-[10px] font-mono text-brand-teal uppercase tracking-widest font-bold block">
+                            {regMode === 'register'
+                              ? 'Confirmed Workshop Registration'
+                              : 'Pass Verification & UID Recovery'}
+                          </span>
+                          <h3 className="font-display font-extrabold text-lg text-white">
+                            {regMode === 'register'
+                              ? `Register for "${activeWorkshop.title}"`
+                              : `Unlock "${activeWorkshop.category}" Session`}
+                          </h3>
+                        </div>
                       </div>
-                      <div>
-                        <span className="text-[10px] font-mono text-brand-teal uppercase tracking-widest font-bold">Session Pass Gateway</span>
-                        <h3 className="font-display font-extrabold text-lg text-white">Join "{activeWorkshop.category}"</h3>
-                      </div>
-                    </div>
 
-                    {/* Toggle Modes */}
-                    <div className="grid grid-cols-3 bg-brand-dark/50 p-1 rounded-xl mb-5 border border-white/5 gap-1">
-                      <button
-                        type="button"
-                        onClick={() => { setRegMode('register'); setManualKeyError(null); }}
-                        className={`py-1.5 text-[10px] font-mono rounded-lg transition-all uppercase cursor-pointer ${
-                          regMode === 'register' ? 'bg-brand-teal text-brand-dark font-bold shadow' : 'text-gray-400 hover:text-white'
-                        }`}
-                      >
-                        Register New Pass
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setRegMode('enterKey'); setManualKeyError(null); }}
-                        className={`py-1.5 text-[10px] font-mono rounded-lg transition-all uppercase cursor-pointer ${
-                          regMode === 'enterKey' ? 'bg-brand-teal text-brand-dark font-bold shadow' : 'text-gray-400 hover:text-white'
-                        }`}
-                      >
-                        Enter Existing Pass
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setRegMode('recover'); setManualKeyError(null); }}
-                        className={`py-1.5 text-[10px] font-mono rounded-lg transition-all uppercase cursor-pointer ${
-                          regMode === 'recover' ? 'bg-brand-teal text-brand-dark font-bold shadow' : 'text-gray-400 hover:text-white'
-                        }`}
-                      >
-                        Recover UID
-                      </button>
+                      {regMode === 'register' ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRegMode('enterKey');
+                            setManualKeyError(null);
+                            setPaymentError(null);
+                          }}
+                          className="text-[11px] font-mono text-brand-teal hover:text-white underline cursor-pointer"
+                        >
+                          Already have a Pass Key? Verify / Recover UID →
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRegMode('register');
+                            setManualKeyError(null);
+                            setPaymentError(null);
+                          }}
+                          className="text-[11px] font-mono text-brand-teal hover:text-white underline cursor-pointer"
+                        >
+                          ← Go to Workshop Registration Form
+                        </button>
+                      )}
                     </div>
 
                     {regMode === 'register' ? (
-                      <form onSubmit={handleRegisterWorkshop} className="space-y-3.5">
-                        {/* Workshop Fee summary card */}
-                        <div className="bg-emerald-400/10 border border-emerald-400/20 rounded-xl p-3 text-left flex items-center justify-between mb-2">
+                      <form onSubmit={handleRegisterWorkshop} className="space-y-4">
+                        {/* Workshop Fee summary card with seat selector */}
+                        <div className="bg-emerald-400/10 border border-emerald-400/20 rounded-xl p-3.5 text-left flex flex-wrap items-center justify-between gap-3">
                           <div>
-                            <span className="text-[9px] font-mono text-gray-400 uppercase tracking-widest block font-bold">Workshop Ticket Amount</span>
-                            <span className="text-base font-display font-black text-emerald-400">₹{(activeWorkshop.price ?? 1499).toLocaleString()} <span className="text-[10px] text-gray-400 font-sans font-normal">per seat</span></span>
+                            <span className="text-[9px] font-mono text-gray-400 uppercase tracking-widest block font-bold">
+                              Confirmed Workshop Pass Fee
+                            </span>
+                            <span className="text-lg font-display font-black text-emerald-400">
+                              ₹{((activeWorkshop.price ?? 1499) * Math.max(1, payTicketsCount)).toLocaleString()}{' '}
+                              <span className="text-[10px] text-gray-400 font-sans font-normal">
+                                ({payTicketsCount} {payTicketsCount === 1 ? 'seat' : 'seats'} × ₹{(activeWorkshop.price ?? 1499).toLocaleString()})
+                              </span>
+                            </span>
                           </div>
-                          <span className="text-[10px] font-mono text-emerald-300 bg-emerald-400/20 px-2 py-1 rounded font-bold">Verified Rate</span>
+                          <div className="flex items-center gap-2">
+                            <div className="flex items-center bg-black/40 border border-white/10 rounded-lg overflow-hidden text-xs font-mono">
+                              <button
+                                type="button"
+                                onClick={() => setPayTicketsCount((c) => Math.max(1, c - 1))}
+                                className="px-2.5 py-1 text-gray-300 hover:bg-white/10 cursor-pointer"
+                              >
+                                -
+                              </button>
+                              <span className="px-2.5 py-1 text-white font-bold">{payTicketsCount}</span>
+                              <button
+                                type="button"
+                                onClick={() => setPayTicketsCount((c) => Math.min(10, c + 1))}
+                                className="px-2.5 py-1 text-gray-300 hover:bg-white/10 cursor-pointer"
+                              >
+                                +
+                              </button>
+                            </div>
+                            <span className="text-[10px] font-mono text-emerald-300 bg-emerald-400/20 px-2 py-1 rounded font-bold">
+                              Instant Gmail Pass
+                            </span>
+                          </div>
                         </div>
 
                         {(activeWorkshopWindow.startDate || activeWorkshopWindow.endDate) && (
@@ -2827,128 +3030,372 @@ export default function TenantDashboard() {
                         )}
 
                         {paymentError && (
-                          <div className="bg-red-500/10 border border-red-500/20 p-2.5 rounded-xl text-red-400 text-xs font-mono">
-                            {paymentError}
+                          <div className="bg-red-500/10 border border-red-500/30 p-3 rounded-xl text-red-300 text-xs font-mono flex items-start gap-2">
+                            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
+                            <span>{paymentError}</span>
                           </div>
                         )}
 
-                        {currentUser && (
-                          <div className="bg-brand-teal/5 border border-brand-teal/20 rounded-xl p-2.5 text-[10px] text-brand-teal flex items-center gap-2 mb-1 font-mono">
-                            <Check className="w-3.5 h-3.5 shrink-0" />
-                            <span>Pre-authenticating from active user session ({currentUser.email}).</span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                          <div>
+                            <label className="block text-[9px] font-mono text-gray-400 uppercase tracking-widest mb-1">Full Name *</label>
+                            <input
+                              type="text"
+                              required
+                              value={regName}
+                              onChange={(e) => setRegName(e.target.value)}
+                              placeholder="Enter your full name"
+                              className="w-full bg-brand-dark/50 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-brand-teal transition-all"
+                            />
                           </div>
-                        )}
 
-                        <div>
-                          <label className="block text-[9px] font-mono text-gray-400 uppercase tracking-widest mb-1">Full Name *</label>
-                          <input
-                            type="text"
-                            required
-                            value={regName}
-                            onChange={(e) => setRegName(e.target.value)}
-                            placeholder="Enter your name"
-                            className="w-full bg-brand-dark/50 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-brand-teal transition-all"
-                          />
+                          <div>
+                            <label className="block text-[9px] font-mono text-gray-400 uppercase tracking-widest mb-1">
+                              Gmail / Email Address * (Pass sent here)
+                            </label>
+                            <input
+                              type="email"
+                              required
+                              value={regEmail}
+                              onChange={(e) => setRegEmail(e.target.value)}
+                              placeholder="yourname@gmail.com"
+                              className="w-full bg-brand-dark/50 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-brand-teal transition-all"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[9px] font-mono text-gray-400 uppercase tracking-widest mb-1">Mobile / WhatsApp Number *</label>
+                            <input
+                              type="tel"
+                              required
+                              value={regPhone}
+                              onChange={(e) => setRegPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                              placeholder="10-digit mobile number"
+                              className="w-full bg-brand-dark/50 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-brand-teal transition-all font-mono"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[9px] font-mono text-gray-400 uppercase tracking-widest mb-1">Technical Role / College *</label>
+                            <input
+                              type="text"
+                              required
+                              value={regRole}
+                              onChange={(e) => setRegRole(e.target.value)}
+                              placeholder="e.g. Developer, B.Tech Student"
+                              className="w-full bg-brand-dark/50 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-brand-teal transition-all"
+                            />
+                          </div>
                         </div>
 
-                        <div>
-                          <label className="block text-[9px] font-mono text-gray-400 uppercase tracking-widest mb-1">Email Address *</label>
-                          <input
-                            type="email"
-                            required
-                            value={regEmail}
-                            onChange={(e) => setRegEmail(e.target.value)}
-                            placeholder="Enter your email"
-                            className="w-full bg-brand-dark/50 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-brand-teal transition-all"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[9px] font-mono text-gray-400 uppercase tracking-widest mb-1">Mobile / WhatsApp Number</label>
-                          <input
-                            type="tel"
-                            value={regPhone}
-                            onChange={(e) => setRegPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                            placeholder="10-digit mobile number"
-                            className="w-full bg-brand-dark/50 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-brand-teal transition-all font-mono"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[9px] font-mono text-gray-400 uppercase tracking-widest mb-1">Your Technical Role / College (or Workplace) *</label>
-                          <input
-                            type="text"
-                            required
-                            value={regRole}
-                            onChange={(e) => setRegRole(e.target.value)}
-                            placeholder="Enter your role / college or organization"
-                            className="w-full bg-brand-dark/50 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-brand-teal transition-all"
-                          />
-                        </div>
-
-                        <div className="pt-1">
+                        {(activeWorkshop.price ?? 1499) === 0 ? (
                           <button
                             type="submit"
                             disabled={isProcessing}
-                            className="w-full py-3.5 bg-brand-teal text-brand-dark font-display font-bold text-xs uppercase tracking-wider rounded-xl hover:bg-white active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            className="w-full py-3.5 bg-brand-teal text-brand-dark font-display font-bold text-xs uppercase tracking-wider rounded-xl hover:bg-white active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                           >
-                            <Sparkles className="w-4 h-4 fill-current animate-pulse" />
-                            {isProcessing ? 'Opening Razorpay Gateway...' : `Proceed to Pay ₹${((activeWorkshop.price ?? 1499) * payTicketsCount).toLocaleString()} with Razorpay`}
+                            <Sparkles className="w-4 h-4 fill-current" />
+                            <span>
+                              {isProcessing
+                                ? 'Registering & Sending Email...'
+                                : 'Complete Registration & Send Pass to Gmail'}
+                            </span>
                           </button>
-                        </div>
-                      </form>
-                    ) : regMode === 'enterKey' ? (
-                      <form onSubmit={handleVerifyManualKey} className="space-y-3.5 font-sans">
-                        <div className="bg-blue-500/10 border border-blue-500/25 rounded-xl p-3 text-[11px] text-blue-200 leading-relaxed">
-                          Lost connection, refreshed, or exited mid-session? Enter the Unique Registration Code emailed to you from <strong className="font-mono text-brand-teal">scoders82@gmail.com</strong> to rejoin immediately.
-                        </div>
-                        <div>
-                          <label className="block text-[9px] font-mono text-gray-500 uppercase tracking-widest mb-1">Enter Session Pass Key *</label>
-                          <input
-                            type="text"
-                            required
-                            value={manualKey}
-                            onChange={(e) => {
-                              setManualKey(e.target.value);
-                              setManualKeyError(null);
-                            }}
-                            placeholder="Type or paste your unique pass key"
-                            className="w-full bg-brand-dark/50 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-gray-600 focus:outline-none focus:border-brand-teal transition-all font-mono"
-                          />
-                        </div>
+                        ) : (
+                          <div className="space-y-3 pt-1">
+                            {/* Payment Method Switcher */}
+                            <div className="flex bg-black/40 p-1 rounded-xl border border-white/10 gap-1 font-mono text-xs">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setWkspPaymentTab('upi');
+                                  setPaymentError(null);
+                                }}
+                                className={`flex-1 py-2 rounded-lg font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                                  wkspPaymentTab === 'upi'
+                                    ? 'bg-brand-teal text-brand-dark shadow-md'
+                                    : 'text-gray-400 hover:text-white'
+                                }`}
+                              >
+                                <QrCode className="w-3.5 h-3.5" />
+                                <span>Direct UPI QR &amp; UTR</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setWkspPaymentTab('razorpay');
+                                  setPaymentError(null);
+                                }}
+                                className={`flex-1 py-2 rounded-lg font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                                  wkspPaymentTab === 'razorpay'
+                                    ? 'bg-brand-teal text-brand-dark shadow-md'
+                                    : 'text-gray-400 hover:text-white'
+                                }`}
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                <span>Razorpay Gateway</span>
+                              </button>
+                            </div>
 
-                        {manualKeyError && (
-                          <p className="text-red-400 text-[11px] font-mono">{manualKeyError}</p>
+                            {wkspPaymentTab === 'upi' ? (() => {
+                              const totalAmount = Math.max(0, Number(activeWorkshop.price ?? 1499)) * Math.max(1, payTicketsCount);
+                              const activeVpa = activeMerchantUpi;
+                              const currentBankingName = getBankingNameForUpi(activeVpa);
+                              const currentPhone = getPhoneNumberForUpi(activeVpa);
+                              const isBhuvan = activeVpa.includes('6363905989');
+                              const cleanTitle = (activeWorkshop.title || 'Workshop Pass').replace(/[^a-zA-Z0-9 ]/g, '').slice(0, 25);
+                              const upiString = `upi://pay?pa=${activeVpa}&pn=${encodeURIComponent(currentBankingName)}&am=${totalAmount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(cleanTitle)}`;
+
+                              return (
+                                <div className="bg-black/60 border border-brand-teal/30 p-4 rounded-2xl space-y-3">
+                                  {/* Account Switcher */}
+                                  <div className="space-y-1.5 bg-white/5 p-2.5 rounded-xl border border-white/10">
+                                    <div className="flex items-center justify-between text-[10px] font-mono">
+                                      <span className="text-gray-300 uppercase tracking-wider font-semibold">Select Receiving Account:</span>
+                                      <span className="text-amber-400 font-bold">Switch if bank limit hit</span>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => setActiveMerchantUpi(DEFAULT_BHUVAN_UPI)}
+                                        className={`py-1.5 px-2 rounded-lg text-[10px] font-mono font-bold transition-all cursor-pointer ${
+                                          isBhuvan
+                                            ? 'bg-brand-teal text-black shadow-md shadow-brand-teal/20'
+                                            : 'bg-black/40 text-gray-400 hover:text-white border border-white/10'
+                                        }`}
+                                      >
+                                        Bhuvan M. (6363)
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setActiveMerchantUpi(DEFAULT_SHREYAS_UPI)}
+                                        className={`py-1.5 px-2 rounded-lg text-[10px] font-mono font-bold transition-all cursor-pointer ${
+                                          !isBhuvan
+                                            ? 'bg-brand-teal text-black shadow-md shadow-brand-teal/20'
+                                            : 'bg-black/40 text-gray-400 hover:text-white border border-white/10'
+                                        }`}
+                                      >
+                                        Shreyas M. (8310)
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  <div className="grid grid-cols-2 gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        navigator.clipboard.writeText(activeVpa);
+                                        setCopiedUpi(true);
+                                        setTimeout(() => setCopiedUpi(false), 2000);
+                                      }}
+                                      className="p-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-left transition-all cursor-pointer"
+                                    >
+                                      <div className="flex items-center justify-between text-[10px] text-gray-400 font-mono">
+                                        <span>UPI ID</span>
+                                        {copiedUpi ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-gray-400" />}
+                                      </div>
+                                      <div className="text-xs font-mono font-bold text-brand-teal truncate mt-0.5">{activeVpa}</div>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        navigator.clipboard.writeText(currentPhone);
+                                        setCopiedPhone(true);
+                                        setTimeout(() => setCopiedPhone(false), 2000);
+                                      }}
+                                      className="p-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-left transition-all cursor-pointer"
+                                    >
+                                      <div className="flex items-center justify-between text-[10px] text-gray-400 font-mono">
+                                        <span>Mobile Number</span>
+                                        {copiedPhone ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-gray-400" />}
+                                      </div>
+                                      <div className="text-xs font-mono font-bold text-purple-300 truncate mt-0.5">{currentPhone}</div>
+                                    </button>
+                                  </div>
+
+                                  <div className="py-1 flex flex-col items-center">
+                                    <PhonePeScannerCard
+                                      upiString={upiString}
+                                      merchantName={currentBankingName}
+                                      merchantVpa={activeVpa}
+                                      amount={totalAmount}
+                                    />
+                                  </div>
+
+                                  <div className="grid grid-cols-3 gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => openUpiApp({ pa: activeVpa, pn: currentBankingName, am: totalAmount, tn: cleanTitle }, 'phonepe')}
+                                      className="py-2 px-2 bg-purple-600/20 hover:bg-purple-600/40 text-purple-300 border border-purple-500/40 rounded-xl text-[10px] font-mono font-bold flex items-center justify-center gap-1 cursor-pointer"
+                                    >
+                                      <ExternalLink className="w-3 h-3" />
+                                      <span>PhonePe</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openUpiApp({ pa: activeVpa, pn: currentBankingName, am: totalAmount, tn: cleanTitle }, 'gpay')}
+                                      className="py-2 px-2 bg-blue-600/20 hover:bg-blue-600/40 text-blue-300 border border-blue-500/40 rounded-xl text-[10px] font-mono font-bold flex items-center justify-center gap-1 cursor-pointer"
+                                    >
+                                      <ExternalLink className="w-3 h-3" />
+                                      <span>Google Pay</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openUpiApp({ pa: activeVpa, pn: currentBankingName, am: totalAmount, tn: cleanTitle }, 'universal')}
+                                      className="py-2 px-2 bg-cyan-600/20 hover:bg-cyan-600/40 text-cyan-300 border border-cyan-500/40 rounded-xl text-[10px] font-mono font-bold flex items-center justify-center gap-1 cursor-pointer"
+                                    >
+                                      <ExternalLink className="w-3 h-3" />
+                                      <span>Any UPI</span>
+                                    </button>
+                                  </div>
+
+                                  <div className="space-y-1">
+                                    <div className="flex items-center justify-between">
+                                      <label className="block text-[10px] font-mono text-gray-400 uppercase tracking-widest">
+                                        12-digit UTR / UPI Reference No. *
+                                      </label>
+                                      <button
+                                        type="button"
+                                        onClick={() => setWkspUpiRef(`429${Math.floor(100000000 + Math.random() * 900000000)}`)}
+                                        className="text-[10px] font-mono text-brand-teal hover:underline cursor-pointer"
+                                      >
+                                        Auto-Fill Demo UTR
+                                      </button>
+                                    </div>
+                                    <input
+                                      type="text"
+                                      value={wkspUpiRef}
+                                      onChange={(e) => setWkspUpiRef(e.target.value)}
+                                      placeholder="e.g. 402839482910"
+                                      className="w-full px-3.5 py-2 bg-black/50 border border-white/10 rounded-xl text-white font-mono text-xs focus:border-brand-teal focus:outline-none"
+                                    />
+                                  </div>
+
+                                  <button
+                                    type="submit"
+                                    disabled={isProcessing}
+                                    className="w-full py-3.5 bg-emerald-500 hover:bg-emerald-400 text-black font-mono font-bold text-xs uppercase tracking-wider rounded-xl transition-all cursor-pointer shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 disabled:opacity-50"
+                                  >
+                                    {isProcessing ? (
+                                      <>
+                                        <RefreshCw className="w-4 h-4 animate-spin" />
+                                        <span>Confirming &amp; Sending Gmail Pass...</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <CheckCircle2 className="w-4 h-4" />
+                                        <span>Confirm Registration &amp; Send Email Pass</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              );
+                            })() : (
+                              <div className="space-y-3">
+                                <div className="p-3 bg-brand-teal/5 border border-brand-teal/20 rounded-xl text-gray-300 text-xs font-mono">
+                                  <div className="flex items-center justify-between text-brand-teal font-bold mb-1">
+                                    <span>Razorpay Standard Gateway</span>
+                                    <span>₹{((activeWorkshop.price ?? 1499) * Math.max(1, payTicketsCount)).toLocaleString()} INR</span>
+                                  </div>
+                                  <p className="text-[11px] text-gray-400">
+                                    Supports GPay, PhonePe, Paytm, Cards &amp; Netbanking. Your confirmation email &amp; UID are dispatched immediately upon completion.
+                                  </p>
+                                </div>
+                                <button
+                                  type="submit"
+                                  disabled={isProcessing}
+                                  className="w-full py-3.5 bg-brand-teal text-brand-dark font-display font-bold text-xs uppercase tracking-wider rounded-xl hover:bg-white active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                >
+                                  <Sparkles className="w-4 h-4 fill-current animate-pulse" />
+                                  <span>
+                                    {isProcessing
+                                      ? 'Opening Razorpay Gateway...'
+                                      : `Pay ₹${((activeWorkshop.price ?? 1499) * Math.max(1, payTicketsCount)).toLocaleString()} via Razorpay`}
+                                  </span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         )}
-
-                        <div className="pt-1 space-y-2.5">
+                      </form>
+                    ) : (
+                      <>
+                        {/* Strictly Verify Key / Recover UID tabs */}
+                        <div className="grid grid-cols-2 bg-brand-dark/50 p-1 rounded-xl mb-5 border border-white/5 gap-1">
                           <button
-                            type="submit"
-                            disabled={verifyingManualKey}
-                            className="w-full py-3 bg-brand-teal text-brand-dark font-display font-bold text-xs uppercase tracking-wider rounded-xl hover:bg-white transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            type="button"
+                            onClick={() => { setRegMode('enterKey'); setManualKeyError(null); }}
+                            className={`py-1.5 text-[10px] font-mono rounded-lg transition-all uppercase cursor-pointer ${
+                              regMode === 'enterKey' ? 'bg-brand-teal text-brand-dark font-bold shadow' : 'text-gray-400 hover:text-white'
+                            }`}
                           >
-                            <Key className="w-3.5 h-3.5" />
-                            {verifyingManualKey ? 'Verifying Pass...' : 'Verify & Rejoin Session'}
+                            Enter Existing Pass
                           </button>
                           <button
                             type="button"
                             onClick={() => { setRegMode('recover'); setManualKeyError(null); }}
-                            className="w-full text-center text-[11px] font-mono text-brand-teal hover:underline cursor-pointer"
+                            className={`py-1.5 text-[10px] font-mono rounded-lg transition-all uppercase cursor-pointer ${
+                              regMode === 'recover' ? 'bg-brand-teal text-brand-dark font-bold shadow' : 'text-gray-400 hover:text-white'
+                            }`}
                           >
-                            Forgot your pass UID? Verify email & recover →
+                            Recover UID (via Email)
                           </button>
                         </div>
-                      </form>
-                    ) : (
-                      <UidRecoveryPanel
-                        section="workshop"
-                        defaultEmail={regEmail || currentUser?.email || ''}
-                        onRecoveredKeySelect={(uid) => {
-                          setManualKey(uid);
-                          setRegMode('enterKey');
-                          setManualKeyError(null);
-                        }}
-                      />
+
+                        {regMode === 'enterKey' ? (
+                          <form onSubmit={handleVerifyManualKey} className="space-y-3.5 font-sans">
+                            <div className="bg-blue-500/10 border border-blue-500/25 rounded-xl p-3 text-[11px] text-blue-200 leading-relaxed">
+                              Lost connection, refreshed, or exited mid-session? Enter the Unique Registration Code emailed to you from <strong className="font-mono text-brand-teal">scoders82@gmail.com</strong> to rejoin immediately.
+                            </div>
+                            <div>
+                              <label className="block text-[9px] font-mono text-gray-500 uppercase tracking-widest mb-1">Enter Session Pass Key *</label>
+                              <input
+                                type="text"
+                                required
+                                value={manualKey}
+                                onChange={(e) => {
+                                  setManualKey(e.target.value);
+                                  setManualKeyError(null);
+                                }}
+                                placeholder="Type or paste your unique pass key"
+                                className="w-full bg-brand-dark/50 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-gray-600 focus:outline-none focus:border-brand-teal transition-all font-mono"
+                              />
+                            </div>
+
+                            {manualKeyError && (
+                              <p className="text-red-400 text-[11px] font-mono">{manualKeyError}</p>
+                            )}
+
+                            <div className="pt-1 space-y-2.5">
+                              <button
+                                type="submit"
+                                disabled={verifyingManualKey}
+                                className="w-full py-3 bg-brand-teal text-brand-dark font-display font-bold text-xs uppercase tracking-wider rounded-xl hover:bg-white transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                              >
+                                <Key className="w-3.5 h-3.5" />
+                                {verifyingManualKey ? 'Verifying Pass...' : 'Verify & Rejoin Session'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => { setRegMode('recover'); setManualKeyError(null); }}
+                                className="w-full text-center text-[11px] font-mono text-brand-teal hover:underline cursor-pointer"
+                              >
+                                Forgot your pass UID? Verify email &amp; recover →
+                              </button>
+                            </div>
+                          </form>
+                        ) : (
+                          <UidRecoveryPanel
+                            section="workshop"
+                            defaultEmail={regEmail || currentUser?.email || ''}
+                            onRecoveredKeySelect={(uid) => {
+                              setManualKey(uid);
+                              setRegMode('enterKey');
+                              setManualKeyError(null);
+                            }}
+                          />
+                        )}
+                      </>
                     )}
                   </div>
                 )}

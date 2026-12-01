@@ -350,6 +350,7 @@ export default function Services({ onPayDeposit, onSelectService }: ServicesProp
           itemTitle: projectTitle,
           clientName: clientName.trim(),
           clientEmail: email.trim().toLowerCase(),
+          idempotencyKey: `svc-proj-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           metadata: {
             requirements,
             budget: budget || 'Not Specified',
@@ -432,6 +433,7 @@ export default function Services({ onPayDeposit, onSelectService }: ServicesProp
           clientEmail: cleanEmail,
           clientPhone: regPhone.trim() || currentUser?.phone || '',
           clientRole: cleanRole,
+          idempotencyKey: `svc-reg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           metadata: {
             requirements: regRequirements,
             notes: regRequirements,
@@ -737,6 +739,7 @@ export default function Services({ onPayDeposit, onSelectService }: ServicesProp
           amount: qrPayAmount,
           paymentStatus: 'VERIFIED',
           paymentId: `UPI_UTR_${cleanUtr}`,
+          idempotencyKey: `svc-qr-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           metadata: {
             requirements: regRequirements || 'Advance Booking Paid via Bank of Baroda UPI QR',
             notes: regRequirements || 'Advance Booking Paid via Bank of Baroda UPI QR',
@@ -1089,6 +1092,26 @@ export default function Services({ onPayDeposit, onSelectService }: ServicesProp
                         <Play className="w-3.5 h-3.5 fill-current" />
                         Launch Active Services
                         <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onSelectService) {
+                            onSelectService(service.id);
+                          } else {
+                            setRegisteringService(service);
+                            setModalMode('register');
+                            setRegSuccessKey(null);
+                            setRegSuccessMeta(null);
+                            setResendSvcStatus(null);
+                            setInputtedKey('');
+                            setKeyError(null);
+                          }
+                        }}
+                        className="w-full py-2 bg-white/5 hover:bg-brand-teal/10 text-gray-300 hover:text-brand-teal border border-white/10 hover:border-brand-teal/30 font-mono font-bold text-[11px] uppercase tracking-wider rounded-xl transition-all duration-200 flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Key className="w-3.5 h-3.5" />
+                        Register Again / New Key
                       </button>
                     </div>
                   ) : (
@@ -1693,6 +1716,19 @@ export default function Services({ onPayDeposit, onSelectService }: ServicesProp
                         className="flex-1 py-4 bg-brand-teal hover:bg-white text-brand-dark font-display font-extrabold text-sm uppercase tracking-wider rounded-xl transition-all cursor-pointer shadow-lg shadow-brand-teal/20 active:scale-95"
                       >
                         Launch Workspace
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRegSuccessKey(null);
+                          setRegSuccessMeta(null);
+                          setResendSvcStatus(null);
+                          setKeyError(null);
+                          setModalMode('register');
+                        }}
+                        className="px-5 py-4 bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 font-bold text-xs font-mono uppercase tracking-wider rounded-xl transition-all cursor-pointer"
+                      >
+                        Register Another
                       </button>
                       <button
                         onClick={() => setRegisteringService(null)}

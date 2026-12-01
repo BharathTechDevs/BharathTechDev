@@ -189,10 +189,14 @@ export default function RazorpayModal({
       setIsCheckingManualStatus(false);
       if (orderData?.orderId) {
         setCurrentOrderId(orderData.orderId);
+      } else {
+        setCurrentOrderId('');
       }
       if (orderData?.keyId) {
         setActiveKeyId(orderData.keyId);
       }
+    } else {
+      setCurrentOrderId('');
     }
   }, [isOpen, paymentDetails, initialStep, orderData?.orderId, orderData?.keyId]);
 
@@ -359,7 +363,8 @@ export default function RazorpayModal({
       const orderRes = await createRazorpayOrder({
         amount: finalAmount,
         currency,
-        receipt: `rcpt_${Date.now()}`,
+        forceNewOrder: true,
+        receipt: `rcpt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         customer: { name: name || 'Customer', email: email || 'customer@scoders.dev', contact: mobile },
         purpose: paymentDetails.purpose,
         notes: {

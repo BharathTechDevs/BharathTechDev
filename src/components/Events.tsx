@@ -619,8 +619,9 @@ export default function Events() {
 
       // Handle Free event registration directly
       if (isFreeEvent) {
-        const freePayId = `FREE_PASS_${Date.now()}`;
-        const freeOrdId = `FREE_ORD_${Date.now()}`;
+        const uniqSuffix = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const freePayId = `FREE_PASS_${uniqSuffix}`;
+        const freeOrdId = `FREE_ORD_${uniqSuffix}`;
 
         const regRes = await fetch('/api/registrations/register-and-notify', {
           method: 'POST',
@@ -637,6 +638,7 @@ export default function Events() {
             paymentStatus: 'VERIFIED',
             paymentId: freePayId,
             orderId: freeOrdId,
+            idempotencyKey: `evt-free-${uniqSuffix}`,
             metadata: {
               date: selectedEvent.date,
               day: selectedEvent.day,
@@ -729,6 +731,7 @@ export default function Events() {
             itemId: selectedEvent.id,
             amount: selectedEvent.ticketPrice,
             currency: 'INR',
+            forceNewOrder: true,
             receipt: `evt_${selectedEvent.id}_${Date.now()}`,
             notes: {
               section: 'event',
@@ -848,6 +851,7 @@ export default function Events() {
           paymentStatus: 'VERIFIED',
           paymentId: data.razorpay_payment_id,
           orderId: data.razorpay_order_id,
+          idempotencyKey: `evt-rzp-${data.razorpay_order_id || Date.now()}-${data.razorpay_payment_id || Math.random().toString(36).slice(2, 7)}`,
           metadata: {
             date: eventDate,
             day: eventDay,
@@ -988,6 +992,7 @@ export default function Events() {
           paymentStatus: 'VERIFIED',
           paymentId: upiPayId,
           orderId: upiOrdId,
+          idempotencyKey: `evt-upi-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           metadata: {
             date: selectedEvent.date,
             day: selectedEvent.day,

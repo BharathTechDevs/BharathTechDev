@@ -7,7 +7,7 @@ import {
   User as FirebaseUser,
 } from 'firebase/auth';
 import {
-  getFirestore,
+  initializeFirestore,
   disableNetwork,
   enableNetwork,
   doc,
@@ -26,7 +26,12 @@ import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// Force HTTPS long-polling so Cloud Firestore never hangs for 10s on WebChannel inside AI Studio / Cloud Run preview iframes.
+export const db = initializeFirestore(
+  app,
+  { experimentalForceLongPolling: true },
+  firebaseConfig.firestoreDatabaseId
+);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -118,22 +123,31 @@ export async function testConnection(): Promise<void> {
   connectionTestPromise = (async () => {
     try {
       await getDocFromServer(doc(db, 'test', 'connection'));
-    } catch (error) {
-      if (error instanceof Error && error.message.includes('the client is offline')) {
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+    } catch (error: any) {
+      const msg = error instanceof Error ? error.message : String(error || '');
+      // A permission-denied response proves Cloud Firestore responded immediately via HTTPS long-polling.
+      if (error?.code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+        return;
+      }
+      if (msg.includes('the client is offline') || msg.includes('Could not reach Cloud Firestore')) {
+        const restReachable = await isFirestoreRestReachable();
+        if (restReachable) {
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1200));
         try {
           await disableNetwork(db);
           await enableNetwork(db);
           await getDocFromServer(doc(db, 'test', 'connection'));
-        } catch (retryError) {
-          if (retryError instanceof Error && retryError.message.includes('the client is offline')) {
-            const restReachable = await isFirestoreRestReachable();
-            if (restReachable) {
-              console.warn(
-                'Firestore realtime stream could not connect within 10s, though the database endpoint is reachable. Operating with local fallback until realtime stream recovers.'
-              );
-            } else {
-              console.error('Please check your Firebase configuration — Firestore client is offline.');
+        } catch (retryError: any) {
+          const retryMsg = retryError instanceof Error ? retryError.message : String(retryError || '');
+          if (retryError?.code === 'permission-denied' || retryMsg.includes('Missing or insufficient permissions')) {
+            return;
+          }
+          if (retryMsg.includes('the client is offline') || retryMsg.includes('Could not reach Cloud Firestore')) {
+            const restOkAfterRetry = await isFirestoreRestReachable();
+            if (!restOkAfterRetry) {
+              console.warn('Firestore direct client connectivity unavailable on this network; using S-CODERS server API fallback.');
             }
           }
         }

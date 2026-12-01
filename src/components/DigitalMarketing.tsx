@@ -586,6 +586,7 @@ export default function DigitalMarketing({ onNavigate }: DigitalMarketingProps) 
           clientPhone: cleanPhone,
           clientOrg: cleanCompany,
           clientRole: formData.designation.trim() || 'Marketing Partner',
+          idempotencyKey: `dm-reg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           metadata: {
             requirements: requirementsSummary,
             notes: requirementsSummary,

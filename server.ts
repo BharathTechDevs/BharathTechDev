@@ -6440,7 +6440,7 @@ Return ONLY valid JSON with this structure:
   function ensureHydratedRecordsInAppState(
     appState: Record<string, any>,
     rec: RegistrationUidRecord,
-    opts?: { chatId?: string; paymentMethod?: string }
+    opts?: { chatId?: string; paymentMethod?: string; overwriteKeychainMap?: boolean }
   ) {
     const cleanUid = rec.uid.replace(/\s+/g, "").trim().toUpperCase();
     const cleanEmail = rec.clientEmail.trim().toLowerCase();
@@ -6504,7 +6504,7 @@ Return ONLY valid JSON with this structure:
         appState["scoders_registered_services"] && typeof appState["scoders_registered_services"] === "object"
           ? { ...appState["scoders_registered_services"] }
           : {};
-      if (rec.itemId && !svcMap[rec.itemId]) {
+      if (rec.itemId && (opts?.overwriteKeychainMap || !svcMap[rec.itemId])) {
         svcMap[rec.itemId] = {
           key: cleanUid,
           name: cleanName,
@@ -6554,7 +6554,7 @@ Return ONLY valid JSON with this structure:
         appState["scoders_registered_workshops"] && typeof appState["scoders_registered_workshops"] === "object"
           ? { ...appState["scoders_registered_workshops"] }
           : {};
-      if (rec.itemId && !wkspMap[rec.itemId]) {
+      if (rec.itemId && (opts?.overwriteKeychainMap || !wkspMap[rec.itemId])) {
         wkspMap[rec.itemId] = {
           key: cleanUid,
           name: cleanName,
@@ -6829,40 +6829,54 @@ Return ONLY valid JSON with this structure:
         ? [...appState["db_registration_uids"]]
         : [];
 
-      const computedDedupeKey = String(
-        idempotencyKey ||
-          (paymentId
-            ? `${section}:pay:${String(paymentId).trim()}`
-            : orderId
-            ? `${section}:ord:${String(orderId).trim()}`
-            : `${section}:reg:${cleanEmail}:${cleanItemId.toLowerCase()}`)
-      );
+      const explicitIdempotencyKey =
+        typeof idempotencyKey === "string" && idempotencyKey.trim()
+          ? idempotencyKey.trim()
+          : "";
+      const cleanPaymentId = paymentId ? String(paymentId).trim() : "";
+      const cleanOrderId = orderId ? String(orderId).trim() : "";
+      const computedDedupeKey =
+        explicitIdempotencyKey ||
+        `${section}:reg:${cleanEmail}:${cleanItemId.toLowerCase()}:${Date.now()}:${crypto.randomBytes(4).toString("hex")}`;
 
-      // 2. Strict Deduplication: Prevent duplicate UIDs & duplicate confirmation emails
+      // 2. Single-Submission Idempotency Guard: prevent accidental double-clicks or duplicate modal-close triggers
+      //    for the SAME submission/transaction, while allowing intentional repeat registrations (2nd, 3rd, 4th...)
+      //    to mint a brand-new unique registration code and dispatch a fresh confirmation email every time.
       const emailLogsList: any[] = Array.isArray(appState["db_email_logs"]) ? appState["db_email_logs"] : [];
       const existingRecordIdx = uidRecords.findIndex((r) => {
         if (!r || r.section !== section) return false;
         if (r.status === "REVOKED") return false;
         const notExpired = isNaN(Date.parse(r.validUntil)) || Date.parse(r.validUntil) >= Date.now();
         if (!notExpired) return false;
-        if (r.dedupeKey && r.dedupeKey === computedDedupeKey) return true;
-        if (paymentId && r.paymentId && r.paymentId === String(paymentId).trim()) return true;
-        if (orderId && r.orderId && r.orderId === String(orderId).trim()) return true;
-        // For service (unpaid consultation) or free event, also deduplicate active identical email+item registration
+        if (explicitIdempotencyKey && r.dedupeKey && r.dedupeKey === explicitIdempotencyKey) return true;
+        // Guard against duplicate minting for an identical gateway transaction callback (e.g. Razorpay pay_... / order_...)
         if (
-          ((section === "service" && !paymentId && Number(amount) === 0) || (section === "event" && Number(amount) === 0)) &&
-          r.clientEmail?.toLowerCase() === cleanEmail &&
-          r.itemId?.toLowerCase() === cleanItemId.toLowerCase() &&
-          r.status === "ACTIVE"
+          cleanPaymentId &&
+          !cleanPaymentId.startsWith("UPI_UTR_") &&
+          !cleanPaymentId.startsWith("FREE_PASS_") &&
+          r.paymentId &&
+          r.paymentId === cleanPaymentId
+        ) {
+          return true;
+        }
+        if (
+          !explicitIdempotencyKey &&
+          cleanOrderId &&
+          !cleanOrderId.startsWith("FREE_ORD_") &&
+          !cleanOrderId.startsWith("ORD_UPI_") &&
+          r.orderId &&
+          r.orderId === cleanOrderId
         ) {
           return true;
         }
         return false;
       });
 
-      const alreadySentLog = emailLogsList.find(
-        (l) => l && l.section === section && l.status === "SENT" && l.dedupeKey && l.dedupeKey === computedDedupeKey
-      );
+      const alreadySentLog = explicitIdempotencyKey
+        ? emailLogsList.find(
+            (l) => l && l.section === section && l.status === "SENT" && l.dedupeKey && l.dedupeKey === explicitIdempotencyKey
+          )
+        : undefined;
 
       if (existingRecordIdx >= 0 || alreadySentLog) {
         const existingRecord = existingRecordIdx >= 0 ? { ...uidRecords[existingRecordIdx] } : undefined;
@@ -7030,6 +7044,7 @@ Return ONLY valid JSON with this structure:
       const hydrated = ensureHydratedRecordsInAppState(appState, provisionalRecord, {
         chatId: resolvedChatId,
         paymentMethod: metadata?.paymentMethod,
+        overwriteKeychainMap: true,
       });
 
       const authData = getStoredAuthData();
