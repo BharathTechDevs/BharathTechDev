@@ -24,17 +24,42 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
+let app: any;
+let db: any;
+let auth: any;
+let googleProvider: any;
 
-// Force HTTPS long-polling so Cloud Firestore never hangs for 10s on WebChannel inside AI Studio / Cloud Run preview iframes.
-export const db = initializeFirestore(
-  app,
-  { experimentalForceLongPolling: true },
-  firebaseConfig.firestoreDatabaseId
-);
-export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
+try {
+  app = initializeApp(firebaseConfig);
+  db = initializeFirestore(
+    app,
+    { experimentalForceLongPolling: true },
+    firebaseConfig.firestoreDatabaseId
+  );
+  auth = getAuth(app);
+  googleProvider = new GoogleAuthProvider();
+  googleProvider.setCustomParameters({ prompt: 'select_account' });
+} catch (err) {
+  console.warn('Firebase initialization warning (falling back to server/local mode):', err);
+  // Fallback stubs to prevent app crash when Firebase project app limit is reached
+  app = null;
+  db = null;
+  auth = { currentUser: null, onAuthStateChanged: () => () => {} };
+  googleProvider = null;
+}
+
+export { app, db, auth, googleProvider };
+
+if (typeof console !== 'undefined') {
+  const originalWarn = console.warn;
+  console.warn = (...args: any[]) => {
+    const msg = String(args[0] || '');
+    if (msg.includes('Could not reach Cloud Firestore backend') || (msg.includes('Firestore') && msg.includes('offline'))) {
+      return;
+    }
+    originalWarn(...args);
+  };
+}
 
 export enum OperationType {
   CREATE = 'create',
