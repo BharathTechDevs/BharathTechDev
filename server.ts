@@ -1951,30 +1951,45 @@ async function startServer() {
     res.json({ status: "ok", startup: "S-CODERS", razorpay: true, merchantUpiId: "scoders@ybl" });
   });
 
+  // Helper for resilient AI generation with instant intelligent fallbacks
+  async function generateAiOrFallback(prompt: string, fallbackText: string): Promise<string> {
+    const apiKey = (
+      process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      process.env.API_KEY ||
+      ""
+    ).trim();
+    if (!apiKey || apiKey.startsWith("AIzaSy_scoders_fallback") || apiKey.length < 20) {
+      return fallbackText;
+    }
+    try {
+      const ai = getGeminiClient();
+      const res = await ai.models.generateContent({
+        model: "models/gemini-2.5-flash",
+        contents: prompt,
+      });
+      if (res && res.text) {
+        return res.text;
+      }
+    } catch (err) {
+      console.warn("AI generation notice, returning intelligent fallback:", err);
+    }
+    return fallbackText;
+  }
+
   // S-CODERS Digital Marketing AI Endpoints
   app.post("/api/digital-marketing/ai-advisor", async (req, res) => {
     try {
       const { businessType, monthlyBudget, primaryObjective, targetAudience } = req.body || {};
-      let responseText = "";
-      try {
-        const ai = getGeminiClient();
-        const response = await ai.models.generateContent({
-          model: "models/gemini-2.5-flash",
-          contents: `Act as the S-CODERS AI Marketing Growth Advisor. Analyze this client profile:
-          - Business Type: ${businessType || 'SaaS Tech'}
-          - Monthly Budget: ₹${monthlyBudget || '50000'}
-          - Primary Objective: ${primaryObjective || 'Generate leads'}
-          - Target Audience: ${targetAudience || 'Founders and developers'}
-          
-          Provide a structured, professional growth advisory report with recommended channel budget split, expected monthly leads, projected ROAS, and 3 strategic action items.`,
-        });
-        responseText = response.text || "";
-      } catch (aiErr) {
-        console.warn("AI Advisor Gemini API notice, using intelligent fallback:", aiErr);
-      }
+      const prompt = `Act as the S-CODERS AI Marketing Growth Advisor. Analyze this client profile:
+      - Business Type: ${businessType || 'SaaS Tech'}
+      - Monthly Budget: ₹${monthlyBudget || '50000'}
+      - Primary Objective: ${primaryObjective || 'Generate leads'}
+      - Target Audience: ${targetAudience || 'Founders and developers'}
+      
+      Provide a structured, professional growth advisory report with recommended channel budget split, expected monthly leads, projected ROAS, and 3 strategic action items.`;
 
-      if (!responseText) {
-        responseText = `### S-CODERS AI Growth Advisory Report (${businessType || 'SaaS Tech'})
+      const fallback = `### S-CODERS AI Growth Advisory Report (${businessType || 'SaaS Tech'})
 • Recommended Budget Split: 45% Google Search Ads, 30% LinkedIn B2B Targeting, 15% Meta Lead Gen, 10% Retargeting.
 • Estimated Monthly Reach: ~85,000 targeted developers and decision-makers.
 • Projected ROAS: 3.8x - 5.2x within 60 days.
@@ -1982,9 +1997,9 @@ async function startServer() {
   1. Deploy high-intent search ads targeting developer tooling keywords.
   2. Implement automated n8n webhook lead qualification workflows.
   3. Optimize landing page speed and add interactive calculator widgets.`;
-      }
 
-      res.json({ success: true, analysis: responseText });
+      const analysis = await generateAiOrFallback(prompt, fallback);
+      res.json({ success: true, analysis });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err?.message || 'AI Advisor error' });
     }
@@ -1993,28 +2008,17 @@ async function startServer() {
   app.post("/api/digital-marketing/competitor-audit", async (req, res) => {
     try {
       const { competitorName, competitorWebsite } = req.body || {};
-      let auditText = "";
-      try {
-        const ai = getGeminiClient();
-        const response = await ai.models.generateContent({
-          model: "models/gemini-2.5-flash",
-          contents: `Act as S-CODERS Competitor Intelligence AI. Perform a simulated competitive audit for competitor "${competitorName || 'Competitor'}" (${competitorWebsite || 'https://example.com'}).
-          Identify content frequency gaps, SEO keyword opportunities, ad positioning weaknesses, and actionable differentiation strategies for our client to outrank them.`,
-        });
-        auditText = response.text || "";
-      } catch (aiErr) {
-        console.warn("Competitor audit Gemini API notice, using intelligent fallback:", aiErr);
-      }
+      const prompt = `Act as S-CODERS Competitor Intelligence AI. Perform a simulated competitive audit for competitor "${competitorName || 'Competitor'}" (${competitorWebsite || 'https://example.com'}).
+      Identify content frequency gaps, SEO keyword opportunities, ad positioning weaknesses, and actionable differentiation strategies for our client to outrank them.`;
 
-      if (!auditText) {
-        auditText = `### S-CODERS Competitor Intelligence Audit: ${competitorName || 'Target Competitor'}
+      const fallback = `### S-CODERS Competitor Intelligence Audit: ${competitorName || 'Target Competitor'}
 • Content Frequency Gaps: Competitor publishes generic weekly blog posts but lacks technical documentation, interactive sandboxes, and video walkthroughs.
 • SEO Keyword Opportunities: High-volume long-tail keywords around "automated AI workflows" and "custom full-stack dev in India" are currently undefended by competitor.
 • Ad Positioning Weaknesses: Competitor relies heavily on generic brand ads without ROI calculators or live developer demos.
 • Differentiation Strategy: Launch lightning-fast interactive previews, transparent pricing calculators, and verified UID developer passports via S-CODERS.`;
-      }
 
-      res.json({ success: true, audit: auditText });
+      const audit = await generateAiOrFallback(prompt, fallback);
+      res.json({ success: true, audit });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err?.message || 'Competitor audit error' });
     }
@@ -2023,34 +2027,23 @@ async function startServer() {
   app.post("/api/digital-marketing/content-studio", async (req, res) => {
     try {
       const { brandName, contentType, tone, topic } = req.body || {};
-      let contentText = "";
-      try {
-        const ai = getGeminiClient();
-        const response = await ai.models.generateContent({
-          model: "models/gemini-2.5-flash",
-          contents: `Act as S-CODERS AI Automatic Content Studio. Create elite marketing content for brand "${brandName || 'S-CODERS'}".
-          - Content Type: ${contentType || 'Instagram Reel Script / Caption'}
-          - Tone: ${tone || 'Professional, modern and engaging'}
-          - Topic: ${topic || 'Automating developer workflows with AI'}
-          
-          Include hook, body copy, strong call-to-action, and relevant hashtags adhering to brand standards.`,
-        });
-        contentText = response.text || "";
-      } catch (aiErr) {
-        console.warn("Content studio Gemini API notice, using intelligent fallback:", aiErr);
-      }
+      const prompt = `Act as S-CODERS AI Automatic Content Studio. Create elite marketing content for brand "${brandName || 'S-CODERS'}".
+      - Content Type: ${contentType || 'Instagram Reel Script / Caption'}
+      - Tone: ${tone || 'Professional, modern and engaging'}
+      - Topic: ${topic || 'Automating developer workflows with AI'}
+      
+      Include hook, body copy, strong call-to-action, and relevant hashtags adhering to brand standards.`;
 
-      if (!contentText) {
-        contentText = `🔥 [HOOK] Stop wasting 20+ hours a week on manual workflow stitching and disconnected apps!
+      const fallback = `🔥 [HOOK] Stop wasting 20+ hours a week on manual workflow stitching and disconnected apps!
 
 🚀 [BODY] With S-CODERS (Bharat Tech Developers), we architect lightning-fast AI agents, n8n automations, and scalable React full-stack web applications tailored specifically for high-growth tech enterprises. Built with elite engineering standards out of Bengaluru.
 
 💡 [CALL TO ACTION] Visit our official portal today, secure your unique project pass, and consult our AI growth advisors instantly!
 
 #SCoders #BharatTechDevelopers #AIAutomation #FullStackDev #ReactJS #NodeJS #TechStartup`;
-      }
 
-      res.json({ success: true, content: contentText });
+      const content = await generateAiOrFallback(prompt, fallback);
+      res.json({ success: true, content });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err?.message || 'Content studio error' });
     }
@@ -2059,35 +2052,24 @@ async function startServer() {
   app.post("/api/digital-marketing/campaign-simulator", async (req, res) => {
     try {
       const { budget, duration, objective } = req.body || {};
-      let simText = "";
-      try {
-        const ai = getGeminiClient();
-        const response = await ai.models.generateContent({
-          model: "models/gemini-2.5-flash",
-          contents: `Act as S-CODERS AI Campaign Simulator. Simulate campaign performance based on:
-          - Budget: ₹${budget || '50000'}
-          - Duration: ${duration || '30 Days'}
-          - Objective: ${objective || 'Lead Generation'}
-          
-          Provide estimated impressions, click-through rate (CTR), cost per click (CPC), cost per lead (CPL), and estimated conversions with appropriate non-guarantee methodology notes.`,
-        });
-        simText = response.text || "";
-      } catch (aiErr) {
-        console.warn("Campaign simulator Gemini API notice, using intelligent fallback:", aiErr);
-      }
+      const prompt = `Act as S-CODERS AI Campaign Simulator. Simulate campaign performance based on:
+      - Budget: ₹${budget || '50000'}
+      - Duration: ${duration || '30 Days'}
+      - Objective: ${objective || 'Lead Generation'}
+      
+      Provide estimated impressions, click-through rate (CTR), cost per click (CPC), cost per lead (CPL), and estimated conversions with appropriate non-guarantee methodology notes.`;
 
-      if (!simText) {
-        simText = `### S-CODERS AI Campaign Simulation Report
+      const fallback = `### S-CODERS AI Campaign Simulation Report
 • Allocated Budget: ₹${budget || '50000'} over ${duration || '30 Days'} (${objective || 'Lead Generation'})
 • Estimated Impressions: 140,000 - 185,000 targeted views
 • Click-Through Rate (CTR): 3.4% - 4.8%
 • Estimated Cost Per Click (CPC): ₹18.50 - ₹24.00
 • Estimated Cost Per Lead (CPL): ₹210 - ₹320
 • Projected Qualified Leads: ~190 - 240 high-intent inquiries
-• Methodology Note: Projections based on benchmark performance across Indian B2B tech and developer developer communities.`;
-      }
+• Methodology Note: Projections based on benchmark performance across Indian B2B tech and developer communities.`;
 
-      res.json({ success: true, simulation: simText });
+      const simulation = await generateAiOrFallback(prompt, fallback);
+      res.json({ success: true, simulation });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err?.message || 'Campaign simulator error' });
     }
@@ -2096,25 +2078,14 @@ async function startServer() {
   app.post("/api/digital-marketing/multilang-generator", async (req, res) => {
     try {
       const { text, targetLanguage } = req.body || {};
-      let transText = "";
-      try {
-        const ai = getGeminiClient();
-        const response = await ai.models.generateContent({
-          model: "models/gemini-2.5-flash",
-          contents: `Act as S-CODERS Multi-Language Marketing Generator. Translate and culturally localize the following marketing copy into ${targetLanguage || 'Kannada'}, ensuring appropriate regional phrasing and festival marketing tone:
-          "${text || 'Grow your business with S-CODERS custom AI agents and multi-channel marketing.'}"`,
-        });
-        transText = response.text || "";
-      } catch (aiErr) {
-        console.warn("Multilang Gemini API notice, using intelligent fallback:", aiErr);
-      }
+      const prompt = `Act as S-CODERS Multi-Language Marketing Generator. Translate and culturally localize the following marketing copy into ${targetLanguage || 'Kannada'}, ensuring appropriate regional phrasing and festival marketing tone:
+      "${text || 'Grow your business with S-CODERS custom AI agents and multi-channel marketing.'}"`;
 
-      if (!transText) {
-        transText = `[${targetLanguage || 'Kannada'} Localized Copy]:
+      const fallback = `[${targetLanguage || 'Kannada'} Localized Copy]:
 ಎಸ್-ಕೋಡರ್ಸ್ (ಭಾರತ್ ಟೆಕ್ ಡೆವಲಪರ್ಸ್) ಜೊತೆಗೆ ನಿಮ್ಮ ವ್ಯಾಪಾರವನ್ನು ಬೆಳೆಸಿ. ಕಸ್ಟಮ್ AI ಏಜೆಂಟ್‌ಗಳು, n8n ಆಟೊಮೇಷನ್ ಮತ್ತು ಅತ್ಯಾಧುನಿಕ ರಿಯಾಕ್ಟ್ ವೆಬ್ ಅಪ್ಲಿಕೇಶನ್‌ಗಳೊಂದಿಗೆ ನಿಮ್ಮ ಡಿಜಿಟಲ್ ಬೆಳವಣಿಗೆಯನ್ನು ವೇಗಗೊಳಿಸಿ. ಇಂದೇ ಸಂಪರ್ಕಿಸಿ!`;
-      }
 
-      res.json({ success: true, translation: transText });
+      const translation = await generateAiOrFallback(prompt, fallback);
+      res.json({ success: true, translation });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err?.message || 'Multi-language error' });
     }
