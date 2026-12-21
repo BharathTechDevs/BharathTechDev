@@ -6,7 +6,7 @@ import {
   Settings, Database, AppWindow, Eye, Check, ChevronRight, Layout,
   Laptop, Server, Clock, Calendar, Shield, HelpCircle, Star, Download,
   Phone, Mail, MessageSquare, FileText, QrCode, MessageCircle, ExternalLink, ShieldCheck,
-  Github, Linkedin, CheckCircle2, Code, Trash2, AlertTriangle
+  Github, Linkedin, CheckCircle2, Code, Trash2, AlertTriangle, DollarSign, ShieldAlert, PhoneCall
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import MarqueeTicker from './MarqueeTicker';
@@ -117,6 +117,67 @@ export default function Services({ onPayDeposit, onSelectService }: ServicesProp
   // Modals controller
   const [registeringService, setRegisteringService] = useState<Service | null>(null);
   const [activeWorkspaceService, setActiveWorkspaceService] = useState<Service | null>(null);
+
+  // T&C Acceptance Flow States
+  const [isTcModalOpen, setIsTcModalOpen] = useState(false);
+  const [pendingWorkspaceService, setPendingWorkspaceService] = useState<Service | null>(null);
+  const [pendingWorkspaceKey, setPendingWorkspaceKey] = useState<string>('');
+  const [tcAgreedChecked, setTcAgreedChecked] = useState(false);
+  const [tcError, setTcError] = useState<string | null>(null);
+
+  const launchServiceWorkspace = (service: Service | null, explicitKey?: string) => {
+    if (!service) {
+      setActiveWorkspaceService(null);
+      return;
+    }
+    const sId = service.id;
+    const k = explicitKey || registeredKeys[sId]?.key || regSuccessKey || 'DEFAULT';
+    const isAccepted = localStorage.getItem(`scoders_service_tc_${sId}_${k}`) === 'true';
+    if (!isAccepted) {
+      setPendingWorkspaceService(service);
+      setPendingWorkspaceKey(k);
+      setTcAgreedChecked(false);
+      setTcError(null);
+      setIsTcModalOpen(true);
+      setRegisteringService(null);
+    } else {
+      setActiveWorkspaceService(service);
+      setRegisteringService(null);
+    }
+  };
+
+  const handleAcceptTcAndProceed = () => {
+    if (!tcAgreedChecked) {
+      setTcError('You must agree to all Terms & Conditions, Payment Policies, and Project Development Policies to proceed.');
+      return;
+    }
+    if (!pendingWorkspaceService) return;
+    const sId = pendingWorkspaceService.id;
+    const k = pendingWorkspaceKey || 'DEFAULT';
+    const now = new Date();
+    const acceptanceRecord = {
+      serviceId: sId,
+      serviceTitle: pendingWorkspaceService.title,
+      uniqueKey: k,
+      acceptedAt: now.toISOString(),
+      acceptedDate: now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+      acceptedTime: now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true }),
+      email: registeredKeys[sId]?.email || regEmail || currentUser?.email || '',
+      status: 'AGREED'
+    };
+    try {
+      localStorage.setItem(`scoders_service_tc_${sId}_${k}`, 'true');
+      localStorage.setItem(`scoders_service_tc_record_${sId}_${k}`, JSON.stringify(acceptanceRecord));
+      DatabaseEngine.recordServiceTcAcceptance(acceptanceRecord);
+    } catch (e) {}
+
+    setIsTcModalOpen(false);
+    setTcAgreedChecked(false);
+    setTcError(null);
+    setActiveWorkspaceService(pendingWorkspaceService);
+    setPendingWorkspaceService(null);
+    setPendingWorkspaceKey('');
+  };
   
   // Registration form states
   const [regName, setRegName] = useState('');
@@ -596,7 +657,7 @@ export default function Services({ onPayDeposit, onSelectService }: ServicesProp
         setRegisteringService(null);
         setInputtedKey('');
         setKeyError(null);
-        setActiveWorkspaceService(matchedCatalogService);
+        launchServiceWorkspace(matchedCatalogService, trimmed);
         return;
       }
 
@@ -646,7 +707,7 @@ export default function Services({ onPayDeposit, onSelectService }: ServicesProp
         setRegisteringService(null);
         setInputtedKey('');
         setKeyError(null);
-        setActiveWorkspaceService(matchedCatalogService);
+        launchServiceWorkspace(matchedCatalogService, trimmed);
         return;
       }
 
@@ -695,7 +756,7 @@ export default function Services({ onPayDeposit, onSelectService }: ServicesProp
         setRegisteringService(null);
         setInputtedKey('');
         setKeyError(null);
-        setActiveWorkspaceService(matchedCatalogService);
+        launchServiceWorkspace(matchedCatalogService, trimmed);
       } else {
         setKeyError(`Unable to verify key "${trimmed}". Please check your internet connection or recover via email.`);
       }
@@ -1086,7 +1147,7 @@ export default function Services({ onPayDeposit, onSelectService }: ServicesProp
                       </div>
 
                       <button
-                        onClick={() => setActiveWorkspaceService(service)}
+                        onClick={() => launchServiceWorkspace(service)}
                         className="w-full py-2.5 bg-brand-teal hover:bg-white text-brand-dark font-display font-bold text-xs uppercase tracking-wider rounded-xl transition-all duration-300 flex items-center justify-center gap-1.5 group cursor-pointer shadow-md shadow-brand-teal/10"
                       >
                         <Play className="w-3.5 h-3.5 fill-current" />
@@ -1710,8 +1771,7 @@ export default function Services({ onPayDeposit, onSelectService }: ServicesProp
                     <div className="flex flex-col sm:flex-row gap-3 max-w-xl mx-auto">
                       <button
                         onClick={() => {
-                          setActiveWorkspaceService(registeringService);
-                          setRegisteringService(null);
+                          launchServiceWorkspace(registeringService, regSuccessKey || undefined);
                         }}
                         className="flex-1 py-4 bg-brand-teal hover:bg-white text-brand-dark font-display font-extrabold text-sm uppercase tracking-wider rounded-xl transition-all cursor-pointer shadow-lg shadow-brand-teal/20 active:scale-95"
                       >
@@ -2073,6 +2133,144 @@ export default function Services({ onPayDeposit, onSelectService }: ServicesProp
           );
         })()}
       </AnimatePresence>
+
+      {/* Terms & Conditions, Payment & Project Development Policy Acceptance Modal */}
+      <AnimatePresence>
+        {isTcModalOpen && pendingWorkspaceService && (
+          <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsTcModalOpen(false)}
+              className="absolute inset-0 bg-black/85 backdrop-blur-md"
+            />
+            <motion.div
+              initial={{ scale: 0.94, opacity: 0, y: 12 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.94, opacity: 0, y: 12 }}
+              className="relative z-10 w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-[#121422] border border-brand-teal/40 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 text-left"
+            >
+              <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
+                <div className="flex items-center gap-3">
+                  <div className="p-3 rounded-2xl bg-brand-teal/15 border border-brand-teal/30 text-brand-teal shrink-0">
+                    <ShieldCheck className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-mono text-brand-teal uppercase tracking-widest font-bold block">
+                      S-CODERS Official Onboarding Policy
+                    </span>
+                    <h3 className="text-lg sm:text-xl font-display font-extrabold text-white leading-tight">
+                      Terms &amp; Conditions &amp; Payment Policy
+                    </h3>
+                    <p className="text-[11px] font-mono text-gray-400 mt-0.5">
+                      Service: <span className="text-white">{pendingWorkspaceService.title}</span> • UID: <span className="text-brand-teal font-bold">{pendingWorkspaceKey || 'DEFAULT'}</span>
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsTcModalOpen(false)}
+                  className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition-colors cursor-pointer"
+                  title="Close modal"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="space-y-4 text-xs sm:text-sm text-gray-300 leading-relaxed">
+                <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-2">
+                  <h4 className="font-bold text-white text-xs uppercase tracking-wider flex items-center gap-2">
+                    <DollarSign className="w-4 h-4 text-brand-teal" />
+                    <span>1. Payment Policy</span>
+                  </h4>
+                  <ul className="list-disc pl-5 space-y-1.5 text-gray-300">
+                    <li>Once you discuss your requirements with the S-CODERS team and receive confirmation of the project idea and total quotation, you must pay <strong className="text-white">50% of the total project amount in advance</strong>.</li>
+                    <li>Only after receiving the 50% advance payment will the S-CODERS team begin developing your website, application, AI agent, or UI/UX design.</li>
+                    <li>After completing the development, deployment, and other agreed project requirements, you must pay the remaining <strong className="text-white">50% of the total amount</strong>.</li>
+                    <li>The final payment must be completed after the project has been successfully developed and deployed.</li>
+                  </ul>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/25 space-y-2">
+                  <h4 className="font-bold text-red-300 text-xs uppercase tracking-wider flex items-center gap-2">
+                    <ShieldAlert className="w-4 h-4 text-red-400" />
+                    <span>2. Non-Payment Policy</span>
+                  </h4>
+                  <p className="text-gray-200 text-xs">
+                    If the client fails to pay the remaining amount even after the S-CODERS team has completed the development and deployed the project on the internet, the following actions may be taken:
+                  </p>
+                  <ul className="list-disc pl-5 space-y-1.5 text-gray-200">
+                    <li>S-CODERS reserves the right to suspend or restrict access to the deployed website or application.</li>
+                    <li>The S-CODERS team may temporarily take the website offline until the outstanding payment is received.</li>
+                    <li>If necessary, the team may proceed with removing the deployed website or application from the internet, subject to the agreed project terms and applicable laws.</li>
+                    <li>The client will be responsible for the consequences of failing to complete the agreed payment.</li>
+                  </ul>
+                  <p className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 rounded-xl p-3 mt-2">
+                    <strong className="text-emerald-200">Important Guarantee:</strong> If you pay the agreed project amount in full and follow all agreed terms, S-CODERS will not interfere with, restrict, or remove your website or application.
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-1.5 text-[11px] text-gray-300 font-mono">
+                  <p className="text-white font-bold flex items-center gap-1.5">
+                    <PhoneCall className="w-3.5 h-3.5 text-brand-teal" />
+                    <span>Official S-CODERS Contact &amp; Headquarters</span>
+                  </p>
+                  <p>WhatsApp: <span className="text-brand-teal">+91 83104 63417</span> • Email: <span className="text-brand-teal">scoders82@gmail.com</span></p>
+                  <p className="text-gray-400">Bengaluru, Karnataka, India</p>
+                </div>
+              </div>
+
+              {/* Mandatory Unchecked-by-Default Checkbox */}
+              <div className="pt-3 border-t border-white/10 space-y-3">
+                <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-brand-teal/10 border border-brand-teal/30 cursor-pointer hover:bg-brand-teal/15 transition-all">
+                  <input
+                    type="checkbox"
+                    checked={tcAgreedChecked}
+                    onChange={(e) => {
+                      setTcAgreedChecked(e.target.checked);
+                      if (e.target.checked) setTcError(null);
+                    }}
+                    className="mt-0.5 w-4 h-4 rounded border-brand-teal/50 text-brand-teal focus:ring-brand-teal bg-black/40 cursor-pointer shrink-0"
+                  />
+                  <span className="text-xs sm:text-sm text-white font-medium leading-snug select-none">
+                    "I agree to all the Terms &amp; Conditions, Payment Policies, Privacy Policies, and Project Development Policies of the S-CODERS team."
+                  </span>
+                </label>
+
+                {tcError && (
+                  <div className="p-3 rounded-xl bg-red-500/20 border border-red-500/40 text-red-200 text-xs font-mono">
+                    {tcError}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-col-reverse sm:flex-row gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsTcModalOpen(false)}
+                  className="flex-1 py-3 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white font-mono text-xs font-bold uppercase tracking-wider transition-all cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAcceptTcAndProceed}
+                  disabled={!tcAgreedChecked}
+                  className={`flex-1 py-3 px-4 rounded-xl font-display font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-lg ${
+                    tcAgreedChecked
+                      ? 'bg-brand-teal hover:bg-white text-brand-dark shadow-brand-teal/25 cursor-pointer'
+                      : 'bg-white/10 text-gray-500 border border-white/10 cursor-not-allowed shadow-none'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Accept &amp; Launch Workspace</span>
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </section>
   );
 }
@@ -2248,7 +2446,7 @@ function AiAgentPlayground() {
           )}
         </div>
       </div>
-    </div>
+      </div>
   );
 }
 

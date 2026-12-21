@@ -577,6 +577,18 @@ export class DatabaseEngine {
     } catch {}
   }
 
+  public static recordServiceTcAcceptance(record: any): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const list = this.getStored('db_service_tc_acceptances', []);
+      list.unshift({
+        ...record,
+        timestamp: record.acceptedAt || new Date().toISOString(),
+      });
+      this.setStored('db_service_tc_acceptances', list.slice(0, 200));
+    } catch (e) {}
+  }
+
   public static clearClientSessionData(): void {
     try {
       localStorage.removeItem('scoders_registered_services');

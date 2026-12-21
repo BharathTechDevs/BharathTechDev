@@ -9822,6 +9822,210 @@ Return ONLY valid JSON with this structure:
     }
   }
 
+  const jobCategoriesFilePath = path.join(process.cwd(), "data", "job_categories_config.json");
+  const DEFAULT_JOB_CATEGORY_CLOSED_MSG =
+    "Applications for this position are currently closed. Please check back later or apply to an open position.";
+  const CANONICAL_JOB_CATEGORIES = [
+    { id: "ai_engineering", name: "AI & Automation Engineering", role: "AI Agent & LLM Workflow Engineer", badge: "High Priority Hiring", isNonTechnical: false },
+    { id: "frontend_engineering", name: "Frontend Engineering", role: "Frontend Software Engineer (React / Next.js)", badge: "Immediate Opening", isNonTechnical: false },
+    { id: "backend_systems", name: "Backend & AI Systems", role: "Backend Systems Engineer (Node.js / Python)", badge: "Core Platform", isNonTechnical: false },
+    { id: "fullstack_web", name: "Full-Stack Web Development", role: "Full-Stack Software Engineer (React / Node.js)", badge: "Active Hiring", isNonTechnical: false },
+    { id: "mobile_apps", name: "Mobile App Development", role: "React Native Cross-Platform Developer", badge: "Active Hiring", isNonTechnical: false },
+    { id: "video_editing", name: "Video Editing & Content Creation", role: "Video Editor & Content Creator", badge: "Media & Creator Track", isNonTechnical: true },
+    { id: "content_writing", name: "Content Writing & Creation", role: "Content Creator & Writer", badge: "Content & Creator Track", isNonTechnical: true },
+    { id: "digital_marketing", name: "Digital Marketing", role: "Digital Marketing Specialist", badge: "Growth Track", isNonTechnical: true },
+    { id: "startup_business", name: "Startup & Business", role: "Business Development & Startup Associate", badge: "Strategy Track", isNonTechnical: true },
+    { id: "event_management", name: "Event Management", role: "Event Coordinator & Community Lead", badge: "Events Track", isNonTechnical: true },
+    { id: "ui_ux_design", name: "UI/UX & Product Design", role: "Lead UI/UX Designer & Product Architect", badge: "Design Track", isNonTechnical: true },
+    { id: "devops_cloud", name: "DevOps & Cloud Systems", role: "DevOps & Backend Pipeline Engineer", badge: "Infrastructure", isNonTechnical: false },
+    { id: "qa_testing", name: "QA & Software Testing", role: "QA Automation Engineer", badge: "Quality Track", isNonTechnical: false },
+    { id: "workshops_community", name: "Tech Workshops & Community Growth", role: "Developer Evangelist & Workshop Coordinator", badge: "Growth Track", isNonTechnical: true },
+  ];
+
+  function getStoredJobCategories(): { categories: any[]; updatedAt: string } {
+    const dataDir = path.dirname(jobCategoriesFilePath);
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    let savedList: any[] = [];
+    let fileUpdatedAt = "";
+    try {
+      if (fs.existsSync(jobCategoriesFilePath)) {
+        const raw = fs.readFileSync(jobCategoriesFilePath, "utf-8");
+        const parsed = JSON.parse(raw || "{}");
+        if (Array.isArray(parsed)) {
+          savedList = parsed;
+        } else if (parsed && Array.isArray(parsed.categories)) {
+          savedList = parsed.categories;
+          fileUpdatedAt = typeof parsed.updatedAt === "string" ? parsed.updatedAt : "";
+        }
+      }
+    } catch (err) {
+      console.error("Error reading job_categories_config.json:", err);
+    }
+
+    const byId = new Map<string, any>();
+    const byName = new Map<string, any>();
+    for (const item of savedList) {
+      if (!item || typeof item !== "object") continue;
+      if (item.id) byId.set(String(item.id).trim(), item);
+      if (item.name) byName.set(String(item.name).trim().toLowerCase(), item);
+    }
+
+    // Fail-closed default: every category defaults to isOpen: false until explicitly enabled by Admin
+    const merged = CANONICAL_JOB_CATEGORIES.map((base) => {
+      const match = byId.get(base.id) || byName.get(base.name.toLowerCase());
+      return {
+        ...base,
+        isOpen: match ? match.isOpen === true : false,
+        closedMessage:
+          match && typeof match.closedMessage === "string" && match.closedMessage.trim()
+            ? match.closedMessage.trim().slice(0, 400)
+            : DEFAULT_JOB_CATEGORY_CLOSED_MSG,
+        updatedAt: match && typeof match.updatedAt === "string" ? match.updatedAt : fileUpdatedAt || "",
+        updatedBy: match && typeof match.updatedBy === "string" ? match.updatedBy : "system-default",
+      };
+    });
+
+    return { categories: merged, updatedAt: fileUpdatedAt };
+  }
+
+  function saveStoredJobCategories(categories: any[]): { categories: any[]; updatedAt: string } {
+    const dataDir = path.dirname(jobCategoriesFilePath);
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    const updatedAt = new Date().toISOString();
+    const payload = { categories, updatedAt };
+    const tmpPath = `${jobCategoriesFilePath}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), "utf-8");
+    fs.renameSync(tmpPath, jobCategoriesFilePath);
+    return payload;
+  }
+
+  function resolveJobCategoryConfig(categories: any[], sectorId?: string, sectorName?: string) {
+    const cleanId = String(sectorId || "").trim().toLowerCase();
+    const cleanName = String(sectorName || "").trim().toLowerCase();
+    if (cleanId) {
+      const byId = categories.find((c) => c.id.toLowerCase() === cleanId);
+      if (byId) return byId;
+    }
+    if (cleanName) {
+      const byName = categories.find(
+        (c) => c.name.toLowerCase() === cleanName || c.id.toLowerCase() === cleanName
+      );
+      if (byName) return byName;
+    }
+    return undefined;
+  }
+
+  // 0a. Public read: live Allow/Block status for all hiring job categories
+  app.get("/api/careers/job-categories", (_req, res) => {
+    try {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+      const { categories, updatedAt } = getStoredJobCategories();
+      const openCount = categories.filter((c) => c.isOpen === true).length;
+      res.json({
+        success: true,
+        categories,
+        totalCount: categories.length,
+        openCount,
+        blockedCount: categories.length - openCount,
+        updatedAt,
+      });
+    } catch (err: any) {
+      console.error("Get Job Categories Error:", err);
+      res.status(500).json({ success: false, error: "Failed to load job categories from database." });
+    }
+  });
+
+  // 0b. Admin toggle: enable or block a single job category
+  app.post("/api/careers/job-categories/toggle", (req, res) => {
+    try {
+      const { id, isOpen, closedMessage, updatedBy } = req.body || {};
+      const cleanId = String(id || "").trim();
+      if (!cleanId || typeof isOpen !== "boolean") {
+        return res.status(400).json({ success: false, error: "Valid category id and boolean isOpen are required." });
+      }
+      const { categories } = getStoredJobCategories();
+      const idx = categories.findIndex((c) => c.id === cleanId);
+      if (idx === -1) {
+        return res.status(404).json({ success: false, error: `Unknown job category id: ${cleanId}` });
+      }
+      const now = new Date().toISOString();
+      categories[idx] = {
+        ...categories[idx],
+        isOpen,
+        closedMessage:
+          typeof closedMessage === "string" && closedMessage.trim()
+            ? closedMessage.trim().slice(0, 400)
+            : categories[idx].closedMessage || DEFAULT_JOB_CATEGORY_CLOSED_MSG,
+        updatedAt: now,
+        updatedBy: typeof updatedBy === "string" && updatedBy.trim() ? updatedBy.trim().slice(0, 120) : "Admin Console",
+      };
+      const saved = saveStoredJobCategories(categories);
+      const openCount = saved.categories.filter((c) => c.isOpen === true).length;
+      res.json({
+        success: true,
+        message: `${categories[idx].name} is now ${isOpen ? "OPEN (Accepting Applications)" : "BLOCKED (Closed)"}.`,
+        category: categories[idx],
+        categories: saved.categories,
+        openCount,
+        blockedCount: saved.categories.length - openCount,
+        updatedAt: saved.updatedAt,
+      });
+    } catch (err: any) {
+      console.error("Toggle Job Category Error:", err);
+      res.status(500).json({ success: false, error: "Failed to update job category status." });
+    }
+  });
+
+  // 0c. Admin bulk update: save Allow/Block state for multiple or all categories at once
+  app.post("/api/careers/job-categories", (req, res) => {
+    try {
+      const { categories: incoming, updatedBy } = req.body || {};
+      if (!Array.isArray(incoming)) {
+        return res.status(400).json({ success: false, error: "Invalid categories array." });
+      }
+      const { categories: current } = getStoredJobCategories();
+      const now = new Date().toISOString();
+      const actor = typeof updatedBy === "string" && updatedBy.trim() ? updatedBy.trim().slice(0, 120) : "Admin Console";
+      const patchMap = new Map<string, any>();
+      for (const item of incoming) {
+        if (item && typeof item === "object" && item.id) {
+          patchMap.set(String(item.id).trim(), item);
+        }
+      }
+      const next = current.map((cat) => {
+        const patch = patchMap.get(cat.id);
+        if (!patch) return cat;
+        return {
+          ...cat,
+          isOpen: typeof patch.isOpen === "boolean" ? patch.isOpen : cat.isOpen,
+          closedMessage:
+            typeof patch.closedMessage === "string" && patch.closedMessage.trim()
+              ? patch.closedMessage.trim().slice(0, 400)
+              : cat.closedMessage || DEFAULT_JOB_CATEGORY_CLOSED_MSG,
+          updatedAt: now,
+          updatedBy: actor,
+        };
+      });
+      const saved = saveStoredJobCategories(next);
+      const openCount = saved.categories.filter((c) => c.isOpen === true).length;
+      res.json({
+        success: true,
+        message: "Job category availability updated in database.",
+        categories: saved.categories,
+        openCount,
+        blockedCount: saved.categories.length - openCount,
+        updatedAt: saved.updatedAt,
+      });
+    } catch (err: any) {
+      console.error("Bulk Update Job Categories Error:", err);
+      res.status(500).json({ success: false, error: "Failed to save job category configurations." });
+    }
+  });
+
   // 1. Submit First Application Form (Step 1 Screening)
   app.post("/api/careers/apply", async (req, res) => {
     try {
@@ -9830,12 +10034,35 @@ Return ONLY valid JSON with this structure:
         return res.status(400).json({ error: "Mandatory candidate profile details are missing." });
       }
 
+      // STRICT DATABASE-CONTROLLED ALLOW/BLOCK CHECK (Reject blocked or unknown categories before saving/emailing)
+      const { categories: liveCategories } = getStoredJobCategories();
+      const matchedCategory = resolveJobCategoryConfig(
+        liveCategories,
+        applicationData.sectorId,
+        applicationData.sector
+      );
+      if (!matchedCategory || matchedCategory.isOpen !== true) {
+        const blockedMsg =
+          matchedCategory?.closedMessage ||
+          `Applications for "${applicationData.sector}" are currently closed by S-CODERS administration.`;
+        return res.status(403).json({
+          success: false,
+          blocked: true,
+          categoryId: matchedCategory?.id || applicationData.sectorId || "",
+          categoryName: matchedCategory?.name || applicationData.sector,
+          closedMessage: blockedMsg,
+          error: blockedMsg,
+        });
+      }
+
       const submissionId = applicationData.id || `SCD-APP-2026-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
       const now = new Date().toISOString();
       const submissionDate = applicationData.submissionDate || now.split('T')[0];
 
       const candidateRecord = {
         ...applicationData,
+        sectorId: matchedCategory.id,
+        sector: matchedCategory.name,
         id: submissionId,
         submissionDate,
         status: 'Submitted',

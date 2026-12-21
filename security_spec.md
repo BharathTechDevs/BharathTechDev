@@ -4,6 +4,7 @@
 - `/users/{userId}`: Public identity only (`displayName`, `role`, `updatedAt`). Authenticated email-verified users can read/write their own record (`role` locked to `'client'` unless admin).
 - `/users/{userId}/private/{docId}`: PII isolation (`email`, `phone`, `company`, `linkedUids`, `updatedAt`). Strictly owner read/write or admin read (`docId == 'info'`).
 - `/registrations/{registrationId}`: Owner-scoped registrations (`ownerUid == request.auth.uid`). Supports Services, Workshops, and Events UIDs plus mutable saved workspace profile/notes.
+- `/jobCategories/{categoryId}`: Zero-PII public read of hiring category Allow/Block availability (`isOpen`, `closedMessage`). Strictly admin-only writes with immutable `id`, `hasOnly(...)` schema validation, `^[a-z0-9_\-]+$` ID hardening, and `updatedAt == request.time`.
 - `/admins/{userId}`: Admin marker collection (`write: if false`).
 
 ## 12 Adversarial Payloads ("Dirty Dozen")

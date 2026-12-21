@@ -20,6 +20,7 @@ import {
 } from '../utils/departmentData';
 import DepartmentVerificationsAdmin from './admin/DepartmentVerificationsAdmin';
 import DepartmentMeetingsAdmin from './admin/DepartmentMeetingsAdmin';
+import JobCategoriesAdmin from './admin/JobCategoriesAdmin';
 import { buildPublicShareUrl } from '../utils/shareUrl';
 
 interface RecruitmentAdminProps {
@@ -59,7 +60,7 @@ export default function RecruitmentAdmin({
   const [updateFeedback, setUpdateFeedback] = useState<string | null>(null);
 
   // Section 4 Admin Subtabs
-  const [adminTab, setAdminTab] = useState<'candidates' | 'department_verifications' | 'meetings' | 'dept_configs'>('candidates');
+  const [adminTab, setAdminTab] = useState<'candidates' | 'job_controls' | 'department_verifications' | 'meetings' | 'dept_configs'>('candidates');
   const [deptFilterStatus, setDeptFilterStatus] = useState<string>('ALL');
 
   // Department Verification Modal States
@@ -471,6 +472,19 @@ export default function RecruitmentAdmin({
           <Video className="w-4 h-4" />
           <span>Department Online Meetings & Links</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setAdminTab('job_controls')}
+          className={`px-4 py-2.5 rounded-xl font-mono text-xs font-bold uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-all ${
+            adminTab === 'job_controls'
+              ? 'bg-rose-500 text-white shadow-md shadow-rose-500/20'
+              : 'bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 border border-rose-500/30'
+          }`}
+        >
+          <Lock className="w-4 h-4" />
+          <span>Job Openings (Allow / Block)</span>
+        </button>
       </div>
 
       {updateFeedback && (
@@ -495,6 +509,17 @@ export default function RecruitmentAdmin({
       {/* SUBTAB: MEETINGS & WORK LINKS */}
       {adminTab === 'meetings' && (
         <DepartmentMeetingsAdmin
+          onUpdateFeedback={(msg) => {
+            setUpdateFeedback(msg);
+            setTimeout(() => setUpdateFeedback(null), 4000);
+          }}
+        />
+      )}
+
+      {/* SUBTAB: JOB OPENINGS ALLOW / BLOCK CONTROL */}
+      {adminTab === 'job_controls' && (
+        <JobCategoriesAdmin
+          applications={applications}
           onUpdateFeedback={(msg) => {
             setUpdateFeedback(msg);
             setTimeout(() => setUpdateFeedback(null), 4000);

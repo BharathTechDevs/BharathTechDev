@@ -20,6 +20,10 @@ service cloud.firestore {
       );
     }
 
+    function isValidJobCategoryId(id) {
+      return id is string && id.size() >= 2 && id.size() <= 64 && id.matches('^[a-z0-9_\\-]+$');
+    }
+
     function validEmail(val) {
       return val is string &&
         val.size() >= 3 &&
@@ -47,6 +51,31 @@ service cloud.firestore {
         (!('phone' in data) || validStringLen(data.phone, 0, 40)) &&
         (!('company' in data) || validStringLen(data.company, 0, 180)) &&
         (!('linkedUids' in data) || (data.linkedUids is list && data.linkedUids.size() <= 50)) &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidJobCategory(data, categoryId) {
+      return data.keys().hasAll(['id', 'name', 'role', 'isNonTechnical', 'isOpen', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id',
+          'name',
+          'role',
+          'badge',
+          'isNonTechnical',
+          'isOpen',
+          'closedMessage',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.id == categoryId &&
+        isValidJobCategoryId(data.id) &&
+        validStringLen(data.name, 2, 120) &&
+        validStringLen(data.role, 2, 160) &&
+        (!('badge' in data) || validStringLen(data.badge, 0, 80)) &&
+        data.isNonTechnical is bool &&
+        data.isOpen is bool &&
+        (!('closedMessage' in data) || validStringLen(data.closedMessage, 0, 400)) &&
+        (!('updatedBy' in data) || validStringLen(data.updatedBy, 0, 120)) &&
         data.updatedAt == request.time;
     }
 
@@ -174,6 +203,29 @@ service cloud.firestore {
           isAdmin() ||
           (resource.data.ownerUid == request.auth.uid && ownerRegistrationImmutableFieldsUnchanged())
         );
+      allow delete: if isAdmin();
+    }
+
+    match /jobCategories/{categoryId} {
+      allow get: if isValidJobCategoryId(categoryId) && (isSignedIn() || resource.data.isOpen is bool);
+      allow list: if isSignedIn() || resource.data.isOpen is bool;
+      allow create: if isAdmin() &&
+        isValidJobCategoryId(categoryId) &&
+        isValidJobCategory(request.resource.data, categoryId);
+      allow update: if isAdmin() &&
+        isValidJobCategoryId(categoryId) &&
+        isValidJobCategory(request.resource.data, categoryId) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name',
+          'role',
+          'badge',
+          'isNonTechnical',
+          'isOpen',
+          'closedMessage',
+          'updatedBy',
+          'updatedAt'
+        ]);
       allow delete: if isAdmin();
     }
 

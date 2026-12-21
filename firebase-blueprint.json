@@ -180,6 +180,61 @@
           "format": "date-time"
         }
       }
+    },
+    "JobCategory": {
+      "title": "JobCategory",
+      "description": "Database-controlled Allow/Block status for each S-CODERS hiring job category (no PII).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_\\-]+$",
+          "description": "Canonical job category identifier (e.g., fullstack_web)."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Display name of the hiring category."
+        },
+        "role": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160,
+          "description": "Default role title for this category."
+        },
+        "badge": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Short category track badge label."
+        },
+        "isNonTechnical": {
+          "type": "boolean",
+          "description": "Whether the category belongs to creative/non-technical tracks."
+        },
+        "isOpen": {
+          "type": "boolean",
+          "description": "True when applications are Allowed/Open; false when Blocked/Closed."
+        },
+        "closedMessage": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Custom message displayed to candidates when the category is blocked."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Identifier/email of the admin who last toggled this category."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last status change."
+        }
+      },
+      "required": ["id", "name", "role", "isNonTechnical", "isOpen", "updatedAt"]
     }
   },
   "firestore": {
@@ -198,6 +253,10 @@
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminMarker" },
       "description": "Read-only admin marker documents."
+    },
+    "/jobCategories/{categoryId}": {
+      "schema": { "$ref": "#/entities/JobCategory" },
+      "description": "Publicly readable (zero PII) admin-controlled job category Allow/Block status records."
     }
   }
 }

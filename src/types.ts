@@ -168,12 +168,25 @@ export interface EventTicket {
   qrCodeData: string;
 }
 
+export interface JobCategoryConfig {
+  id: string;
+  name: string;
+  role: string;
+  badge: string;
+  isNonTechnical: boolean;
+  isOpen: boolean;
+  closedMessage?: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
 export interface CandidateApplication {
   id: string; // e.g. "SCD-APP-2026-9481"
   submissionDate: string;
   status: 'Submitted' | 'Under Review' | 'Shortlisted' | 'Interview Scheduled' | 'Interview Cleared' | 'Approved for Onboarding' | 'Onboarding Completed' | 'Hired' | 'Rejected' | 'Archived' | 'Technical Round' | 'Offer Extended';
   
   // Step 1: Sector & Candidate Profile (First Application Form)
+  sectorId?: string;
   sector: string; // Sector / Department
   roleTitle: string;
   employmentType: 'Full-Time' | 'Part-Time' | 'Internship' | 'Contractor';

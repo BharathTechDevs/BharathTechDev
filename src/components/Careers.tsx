@@ -9,7 +9,7 @@ import {
   ShieldCheck, HelpCircle, X, Search, Trash2, Eye, QrCode, MessageSquare
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { CandidateApplication } from '../types';
+import { CandidateApplication, JobCategoryConfig } from '../types';
 import { DatabaseEngine } from '../utils/dbEngine';
 import UpiQrCanvas from './UpiQrCanvas';
 import { 
@@ -21,6 +21,13 @@ import {
 import CareersSection3ReferenceIds from './careers/CareersSection3ReferenceIds';
 import CareersSection4DepartmentWork from './careers/CareersSection4DepartmentWork';
 import { buildPublicShareUrl } from '../utils/shareUrl';
+import {
+  DEFAULT_CLOSED_MESSAGE,
+  DEFAULT_JOB_CATEGORIES,
+  JOB_CATEGORIES_EVENT,
+  fetchJobCategoriesFromDatabase,
+  findCategoryConfig,
+} from '../utils/jobCategories';
 
 interface CareersProps {
   onNavigate?: (view: string) => void;
@@ -723,11 +730,57 @@ export default function Careers({ onNavigate }: CareersProps) {
   const todayDate = new Date().toISOString().split('T')[0];
 
   // ==========================================
+  // DATABASE-CONTROLLED JOB CATEGORY ALLOW/BLOCK
+  // ==========================================
+  const [jobCategories, setJobCategories] = useState<JobCategoryConfig[]>(DEFAULT_JOB_CATEGORIES);
+  const [loadingJobCategories, setLoadingJobCategories] = useState<boolean>(true);
+  const [blockedCategoryNotice, setBlockedCategoryNotice] = useState<{
+    name: string;
+    message: string;
+  } | null>(null);
+
+  // ==========================================
   // FORM STATE: STEP 1 (Candidate Profile & Sector)
   // ==========================================
-  const [selectedSector, setSelectedSector] = useState<string>(SECTORS[0].name);
-  const [roleTitle, setRoleTitle] = useState<string>(SECTORS[0].role);
+  const [selectedSector, setSelectedSector] = useState<string>('');
+  const [roleTitle, setRoleTitle] = useState<string>('');
   const [employmentType, setEmploymentType] = useState<'Full-Time' | 'Part-Time' | 'Internship' | 'Contractor'>('Full-Time');
+
+  const refreshJobCategories = async () => {
+    try {
+      const { categories } = await fetchJobCategoriesFromDatabase();
+      setJobCategories(categories);
+      setSelectedSector((prevSector) => {
+        const prevCfg = findCategoryConfig(categories, prevSector);
+        if (prevCfg && prevCfg.isOpen) return prevSector;
+        const firstOpen = categories.find((c) => c.isOpen);
+        if (firstOpen) {
+          const matchedSector = SECTORS.find((s) => s.id === firstOpen.id);
+          setRoleTitle(matchedSector?.role || firstOpen.role);
+          return firstOpen.name;
+        }
+        setRoleTitle('');
+        return '';
+      });
+    } catch {
+      // Fail-closed: keep existing state without opening blocked roles
+    } finally {
+      setLoadingJobCategories(false);
+    }
+  };
+
+  useEffect(() => {
+    refreshJobCategories();
+    const onFocusOrEvent = () => {
+      refreshJobCategories();
+    };
+    window.addEventListener('focus', onFocusOrEvent);
+    window.addEventListener(JOB_CATEGORIES_EVENT, onFocusOrEvent);
+    return () => {
+      window.removeEventListener('focus', onFocusOrEvent);
+      window.removeEventListener(JOB_CATEGORIES_EVENT, onFocusOrEvent);
+    };
+  }, []);
   
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -810,6 +863,17 @@ export default function Careers({ onNavigate }: CareersProps) {
 
   // Sync candidate legal name with full name from step 1 when advancing
   const handleSelectSector = (sector: typeof SECTORS[0]) => {
+    const cfg = findCategoryConfig(jobCategories, sector.id) || findCategoryConfig(jobCategories, sector.name);
+    if (!cfg || !cfg.isOpen) {
+      setBlockedCategoryNotice({
+        name: sector.name,
+        message: cfg?.closedMessage || DEFAULT_CLOSED_MESSAGE,
+      });
+      setErrorBanner(`Applications for "${sector.name}" are currently closed by S-CODERS administration.`);
+      return;
+    }
+    setBlockedCategoryNotice(null);
+    setErrorBanner(null);
     setSelectedSector(sector.name);
     setRoleTitle(sector.role);
     setTimeout(() => {
@@ -833,7 +897,15 @@ export default function Careers({ onNavigate }: CareersProps) {
     setErrorBanner(null);
 
     if (!selectedSector.trim()) {
-      setErrorBanner('Please select the sector / track you wish to join.');
+      setErrorBanner('No open job position is currently selected. Please choose an open position before submitting.');
+      return false;
+    }
+    const activeCfg = findCategoryConfig(jobCategories, selectedSector);
+    if (!activeCfg || !activeCfg.isOpen) {
+      setErrorBanner(
+        activeCfg?.closedMessage ||
+          `Applications for "${selectedSector}" are currently closed by S-CODERS administration.`
+      );
       return false;
     }
     if (!roleTitle.trim()) {
@@ -905,13 +977,42 @@ export default function Careers({ onNavigate }: CareersProps) {
     setIsSubmitting(true);
     setErrorBanner(null);
 
+    // 0. Re-check live database Allow/Block status right before accepting submission
+    const matchedSectorObj = SECTORS.find((s) => s.name === selectedSector);
+    const liveCheck = await fetchJobCategoriesFromDatabase();
+    setJobCategories(liveCheck.categories);
+    const liveCfg =
+      findCategoryConfig(liveCheck.categories, matchedSectorObj?.id) ||
+      findCategoryConfig(liveCheck.categories, selectedSector);
+
+    if (!liveCfg || !liveCfg.isOpen) {
+      const closedMsg =
+        liveCfg?.closedMessage ||
+        `Applications for "${selectedSector}" have been closed by S-CODERS administration.`;
+      setBlockedCategoryNotice({ name: selectedSector, message: closedMsg });
+      setErrorBanner(closedMsg);
+      const nextOpen = liveCheck.categories.find((c) => c.isOpen);
+      if (nextOpen) {
+        const nextSectorObj = SECTORS.find((s) => s.id === nextOpen.id);
+        setSelectedSector(nextOpen.name);
+        setRoleTitle(nextSectorObj?.role || nextOpen.role);
+      } else {
+        setSelectedSector('');
+        setRoleTitle('');
+      }
+      setIsSubmitting(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
     const submissionId = `SCD-APP-2026-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
 
     const applicationPayload: CandidateApplication = {
       id: submissionId,
       submissionDate: todayDate,
       status: 'Submitted',
-      sector: selectedSector,
+      sectorId: liveCfg.id,
+      sector: liveCfg.name,
       roleTitle,
       employmentType,
       fullName,
@@ -938,24 +1039,38 @@ export default function Careers({ onNavigate }: CareersProps) {
     };
 
     try {
-      // 1. Save directly to DatabaseEngine local collection
-      DatabaseEngine.addCandidateApplication(applicationPayload);
-      const updatedSaved = addSavedCandidateApplication(applicationPayload);
-      setSavedApplications(updatedSaved);
-
-      // 2. Post to server-side API endpoint for persistent storage & confirmation email dispatch from scoders82@gmail.com
+      // 1. Submit to authoritative server endpoint FIRST (enforces Allow/Block in database)
       const res = await fetch('/api/careers/apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(applicationPayload)
       });
 
-      if (res.ok) {
-        const data = await res.json().catch(() => ({}));
-        if (data.candidate) {
-          DatabaseEngine.addCandidateApplication(data.candidate);
-        }
+      const data = await res.json().catch(() => ({}));
+
+      if (res.status === 403 || data?.blocked) {
+        const blockedMsg =
+          data?.closedMessage ||
+          data?.error ||
+          `Applications for "${selectedSector}" are currently closed by S-CODERS administration.`;
+        setBlockedCategoryNotice({ name: selectedSector, message: blockedMsg });
+        setErrorBanner(blockedMsg);
+        refreshJobCategories();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
       }
+
+      if (!res.ok || !data?.success) {
+        setErrorBanner(data?.error || 'Could not submit application right now. Please try again.');
+        return;
+      }
+
+      const persistedRecord: CandidateApplication = data.candidate || applicationPayload;
+
+      // 2. Save verified accepted submission into local DatabaseEngine & My Applications tab
+      DatabaseEngine.addCandidateApplication(persistedRecord);
+      const updatedSaved = addSavedCandidateApplication(persistedRecord);
+      setSavedApplications(updatedSaved);
 
       // 3. Trigger server sync to keep collections unified
       DatabaseEngine.syncApplicationsFromServer().catch(() => {});
@@ -967,19 +1082,15 @@ export default function Careers({ onNavigate }: CareersProps) {
       if (!communicationAddress && currentCity) setCommunicationAddress(currentCity);
 
       // Save submitted stage 1 application state
-      setSubmittedStage1App(applicationPayload);
-      setAuthorizedAppId(submissionId);
+      setSubmittedStage1App(persistedRecord);
+      setAuthorizedAppId(persistedRecord.id || submissionId);
 
       // Advance to the dedicated Stage 1 Submission Confirmation Screen
       setCurrentStep('submitted_stage1');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: any) {
       console.error('Stage 1 submission error:', err);
-      // Even if network fails, DatabaseEngine has safely preserved it locally
-      setSubmittedStage1App(applicationPayload);
-      setAuthorizedAppId(submissionId);
-      setCurrentStep('submitted_stage1');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setErrorBanner('Unable to verify live job availability with the server. Please check your internet connection and try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -1591,48 +1702,120 @@ export default function Careers({ onNavigate }: CareersProps) {
           >
             {/* Sector / Track Picker */}
             <div className="bg-brand-card/60 border border-white/10 rounded-2xl p-6 sm:p-8 backdrop-blur-sm">
-              <div className="flex items-center justify-between mb-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
                   <h2 className="text-xl font-display font-bold text-white flex items-center gap-2">
                     <Sparkles className="w-5 h-5 text-brand-teal" />
                     Select Your Track / Sector <span className="text-brand-teal">*</span>
                   </h2>
                   <p className="text-xs text-gray-400 mt-1">
-                    Choose the engineering or design vertical that aligns with your domain expertise.
+                    Only positions currently enabled by S-CODERS Administration are open for applications. Closed positions cannot be submitted.
                   </p>
                 </div>
-                <span className="text-[11px] font-mono text-brand-teal bg-brand-teal/10 px-2.5 py-1 rounded-full border border-brand-teal/20">
-                  Mandatory Field
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className={`text-[11px] font-mono px-2.5 py-1 rounded-full border font-bold ${
+                    loadingJobCategories
+                      ? 'text-gray-300 bg-white/5 border-white/15'
+                      : jobCategories.some((c) => c.isOpen)
+                      ? 'text-emerald-300 bg-emerald-500/15 border-emerald-500/35'
+                      : 'text-rose-300 bg-rose-500/15 border-rose-500/35'
+                  }`}>
+                    {loadingJobCategories
+                      ? 'Checking Live Openings...'
+                      : `${jobCategories.filter((c) => c.isOpen).length} Open • ${jobCategories.filter((c) => !c.isOpen).length} Closed`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={refreshJobCategories}
+                    className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white cursor-pointer"
+                    title="Refresh live hiring status"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${loadingJobCategories ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
               </div>
+
+              {/* Banner when ALL job categories are currently blocked */}
+              {!loadingJobCategories && !jobCategories.some((c) => c.isOpen) && (
+                <div className="mb-5 p-5 rounded-2xl bg-rose-500/10 border border-rose-500/35 flex items-start gap-3.5">
+                  <Lock className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="text-sm font-bold text-rose-200">
+                      Applications Are Currently Closed for All Positions
+                    </p>
+                    <p className="text-xs text-rose-200/80 leading-relaxed">
+                      All hiring categories are temporarily paused by S-CODERS administration. No new applications are being accepted right now. Please check back later when positions reopen.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Banner when candidate clicks a specific blocked category */}
+              {blockedCategoryNotice && (
+                <div className="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/35 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs font-bold text-amber-200">
+                        {blockedCategoryNotice.name} — Applications Closed
+                      </p>
+                      <p className="text-xs text-amber-200/85 mt-0.5">{blockedCategoryNotice.message}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBlockedCategoryNotice(null)}
+                    className="text-amber-300/70 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
                 {SECTORS.map((sector) => {
                   const Icon = sector.icon;
-                  const isSelected = selectedSector === sector.name;
+                  const catCfg = findCategoryConfig(jobCategories, sector.id) || findCategoryConfig(jobCategories, sector.name);
+                  const isOpen = !loadingJobCategories && catCfg?.isOpen === true;
+                  const isSelected = isOpen && selectedSector === sector.name;
                   return (
                     <button
                       key={sector.id}
                       type="button"
                       onClick={() => handleSelectSector(sector)}
-                      className={`text-left p-4 rounded-xl border transition-all duration-200 cursor-pointer relative overflow-hidden flex flex-col justify-between ${
-                        isSelected 
-                          ? 'bg-brand-teal/10 border-brand-teal text-white shadow-lg shadow-brand-teal/10 ring-1 ring-brand-teal/50' 
-                          : 'bg-brand-dark/50 border-white/10 text-gray-300 hover:border-white/25 hover:bg-white/5'
+                      className={`text-left p-4 rounded-xl border transition-all duration-200 relative overflow-hidden flex flex-col justify-between ${
+                        isSelected
+                          ? 'bg-brand-teal/10 border-brand-teal text-white shadow-lg shadow-brand-teal/10 ring-1 ring-brand-teal/50 cursor-pointer'
+                          : isOpen
+                          ? 'bg-brand-dark/50 border-emerald-500/35 text-gray-200 hover:border-brand-teal/60 hover:bg-white/5 cursor-pointer'
+                          : 'bg-brand-dark/30 border-white/10 text-gray-500 opacity-65 hover:opacity-85 cursor-not-allowed'
                       }`}
                     >
                       <div>
-                        <div className="flex items-center justify-between mb-3">
-                          <div className={`p-2 rounded-lg ${isSelected ? 'bg-brand-teal text-brand-dark' : 'bg-white/10 text-brand-teal'}`}>
+                        <div className="flex items-center justify-between gap-2 mb-3">
+                          <div className={`p-2 rounded-lg ${
+                            isSelected
+                              ? 'bg-brand-teal text-brand-dark'
+                              : isOpen
+                              ? 'bg-emerald-500/15 text-emerald-300'
+                              : 'bg-white/5 text-gray-500'
+                          }`}>
                             <Icon className="w-5 h-5" />
                           </div>
-                          <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
-                            isSelected ? 'bg-brand-teal/20 border-brand-teal/40 text-brand-teal font-bold' : 'bg-white/5 border-white/10 text-gray-400'
-                          }`}>
-                            {sector.badge}
-                          </span>
+                          {isOpen ? (
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full border bg-emerald-500/15 border-emerald-500/40 text-emerald-300 font-bold uppercase">
+                              Open
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full border bg-rose-500/15 border-rose-500/35 text-rose-300 font-bold uppercase inline-flex items-center gap-1">
+                              <Lock className="w-2.5 h-2.5" />
+                              Closed
+                            </span>
+                          )}
                         </div>
-                        <h3 className="font-bold text-sm text-white mb-1 leading-snug">{sector.name}</h3>
+                        <h3 className={`font-bold text-sm mb-1 leading-snug ${isOpen ? 'text-white' : 'text-gray-400'}`}>
+                          {sector.name}
+                        </h3>
                         <p className="text-xs text-gray-400 line-clamp-1">{sector.role}</p>
                       </div>
 
@@ -1645,10 +1828,15 @@ export default function Careers({ onNavigate }: CareersProps) {
                             See Requirements ↓
                           </span>
                         </div>
-                      ) : (
+                      ) : isOpen ? (
                         <div className="mt-3 pt-2 border-t border-white/5 flex items-center justify-between text-[11px] font-mono text-gray-400">
                           <span className="truncate pr-1"><span className="text-gray-300">Stack:</span> {sector.skills}</span>
-                          <span className="text-[10px] text-brand-teal/80 shrink-0 font-medium">Click to view →</span>
+                          <span className="text-[10px] text-emerald-300 shrink-0 font-medium">Apply →</span>
+                        </div>
+                      ) : (
+                        <div className="mt-3 pt-2 border-t border-white/5 flex items-center justify-between text-[11px] font-mono text-rose-300/80">
+                          <span className="truncate">Temporarily closed by Admin</span>
+                          <span className="text-[10px] shrink-0">Blocked</span>
                         </div>
                       )}
                     </button>
@@ -1656,9 +1844,11 @@ export default function Careers({ onNavigate }: CareersProps) {
                 })}
               </div>
 
-              {/* DYNAMIC TRACK REQUIREMENTS & EXPECTED SKILLS BLUEPRINT (Appears when candidate clicks any sector / interest) */}
+              {/* DYNAMIC TRACK REQUIREMENTS & EXPECTED SKILLS BLUEPRINT (Shown only for an OPEN selected sector) */}
               {(() => {
-                const currentSector = SECTORS.find(s => s.name === selectedSector) || SECTORS[0];
+                const currentSector = SECTORS.find((s) => s.name === selectedSector);
+                const currentCfg = currentSector ? findCategoryConfig(jobCategories, currentSector.id) : undefined;
+                if (!currentSector || !currentCfg?.isOpen) return null;
                 const SectorIcon = currentSector.icon;
                 return (
                   <div id="track-requirements-section" className="mt-6 pt-6 border-t border-white/10 scroll-mt-20">
@@ -1847,7 +2037,13 @@ export default function Careers({ onNavigate }: CareersProps) {
                     className="w-full bg-brand-dark/70 border border-white/15 rounded-xl px-4 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-brand-teal transition-colors"
                   />
                   <datalist id="all-roles-datalist">
-                    {ALL_PREDEFINED_ROLES.map((role) => (
+                    {Array.from(
+                      new Set(
+                        SECTORS.filter((s) => findCategoryConfig(jobCategories, s.id)?.isOpen === true).flatMap(
+                          (s) => s.roles || [s.role]
+                        )
+                      )
+                    ).map((role) => (
                       <option key={role} value={role} />
                     ))}
                   </datalist>
@@ -2262,14 +2458,19 @@ export default function Careers({ onNavigate }: CareersProps) {
               </p>
               <button
                 type="button"
-                disabled={isSubmitting}
+                disabled={isSubmitting || loadingJobCategories || !selectedSector || !jobCategories.some((c) => c.isOpen)}
                 onClick={handleProceedToStep2}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-3 px-8 py-4 rounded-xl bg-brand-teal text-brand-dark font-mono font-bold text-sm uppercase tracking-wider hover:bg-white hover:shadow-xl hover:shadow-brand-teal/20 transition-all duration-300 cursor-pointer focus:outline-none disabled:opacity-50"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-3 px-8 py-4 rounded-xl bg-brand-teal text-brand-dark font-mono font-bold text-sm uppercase tracking-wider hover:bg-white hover:shadow-xl hover:shadow-brand-teal/20 transition-all duration-300 cursor-pointer focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isSubmitting ? (
                   <>
                     <RefreshCw className="w-5 h-5 animate-spin" />
-                    <span>Submitting Application Form...</span>
+                    <span>Verifying Availability & Submitting...</span>
+                  </>
+                ) : !jobCategories.some((c) => c.isOpen) ? (
+                  <>
+                    <Lock className="w-5 h-5" />
+                    <span>Applications Currently Closed</span>
                   </>
                 ) : (
                   <>
