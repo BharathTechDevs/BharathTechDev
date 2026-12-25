@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { 
   ShieldCheck, Lock, Unlock, Users, Globe, Receipt, Cpu, BookOpen,
   ArrowRight, Mail, Phone, Building, User, Key, Eye, EyeOff, 
@@ -9,7 +9,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { AppUser } from '../types';
 import { getDynamicInvoices, getDynamicServices } from '../utils/dynamicData';
 import { DatabaseEngine } from '../utils/dbEngine';
-import AdminConsole from './AdminConsole';
+const AdminConsole = lazy(() => import('./AdminConsole'));
 import AdminAuthGate from './AdminAuthGate';
 import {
   auth,
@@ -1168,15 +1168,22 @@ export default function AuthPortal({ user, authToken, onLogin, onLogout, onOpenP
 
           {user.role === 'admin' && adminViewMode === 'control_hub' ? (
             <div className="bg-brand-card border border-white/5 rounded-3xl p-1 shadow-2xl relative">
-              <AdminConsole 
-                onClose={() => setAdminViewMode('client_view')} 
-                authToken={authToken}
-                onAuthenticated={(adminUser, token) => onLogin(adminUser, token)}
-                onLogout={onLogout}
-                onRefreshData={() => {
-                  window.dispatchEvent(new Event('scoders_data_change'));
-                }}
-              />
+              <Suspense fallback={
+                <div className="flex flex-col items-center justify-center py-20 gap-3 text-gray-400">
+                  <RefreshCw className="w-6 h-6 animate-spin text-brand-teal" />
+                  <span className="text-xs font-mono uppercase tracking-wider">Loading Admin Console...</span>
+                </div>
+              }>
+                <AdminConsole 
+                  onClose={() => setAdminViewMode('client_view')} 
+                  authToken={authToken}
+                  onAuthenticated={(adminUser, token) => onLogin(adminUser, token)}
+                  onLogout={onLogout}
+                  onRefreshData={() => {
+                    window.dispatchEvent(new Event('scoders_data_change'));
+                  }}
+                />
+              </Suspense>
             </div>
           ) : (
             <div className="space-y-8">

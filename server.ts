@@ -1,4 +1,5 @@
 import express from "express";
+import compression from "compression";
 import path from "path";
 import fs from "fs";
 import dns from "dns";
@@ -1901,6 +1902,19 @@ async function startServer() {
   const PORT = resolveServerPort(isProduction);
 
   app.set("trust proxy", 1);
+  app.use(
+    compression({
+      threshold: 1024,
+      filter: (req, res) => {
+        if (req.headers["x-no-compression"]) return false;
+        const contentType = res.getHeader("Content-Type");
+        if (typeof contentType === "string" && contentType.includes("text/event-stream")) {
+          return false;
+        }
+        return compression.filter(req, res);
+      },
+    })
+  );
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ extended: true, limit: "50mb" }));
 
@@ -11462,12 +11476,30 @@ RESPONSE GUIDELINES:
     const distPath = path.join(process.cwd(), "dist");
     const publicPath = path.join(process.cwd(), "public");
     if (fs.existsSync(publicPath)) {
-      app.use(express.static(publicPath));
+      app.use(
+        express.static(publicPath, {
+          maxAge: "7d",
+          etag: true,
+        })
+      );
     }
     if (fs.existsSync(distPath)) {
-      app.use(express.static(distPath));
+      app.use(
+        express.static(distPath, {
+          setHeaders: (res, filePath) => {
+            if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+              res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+            } else if (filePath.endsWith(".html")) {
+              res.setHeader("Cache-Control", "no-cache");
+            } else {
+              res.setHeader("Cache-Control", "public, max-age=604800");
+            }
+          },
+        })
+      );
       app.get("*", (req, res, next) => {
         if (req.originalUrl.startsWith("/api")) return next();
+        res.setHeader("Cache-Control", "no-cache");
         res.sendFile(path.join(distPath, "index.html"));
       });
     } else {

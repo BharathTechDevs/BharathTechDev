@@ -9,21 +9,21 @@ import Hero from './components/Hero';
 import Logo from './components/Logo';
 import { AppUser } from './types';
 
-import About from './components/About';
-import Team from './components/Team';
-import Services from './components/Services';
-import Workshops from './components/Workshops';
-import DigitalMarketing from './components/DigitalMarketing';
-import Communities from './components/Communities';
-import Payments from './components/Payments';
-import Contact from './components/Contact';
-import AIAssistant from './components/AIAssistant';
-import AdminConsole from './components/AdminConsole';
-import Networking from './components/Networking';
-import Events from './components/Events';
-import AuthPortal from './components/AuthPortal';
-import Policies from './components/Policies';
-import Careers from './components/Careers';
+const About = lazy(() => import('./components/About'));
+const Team = lazy(() => import('./components/Team'));
+const Services = lazy(() => import('./components/Services'));
+const Workshops = lazy(() => import('./components/Workshops'));
+const DigitalMarketing = lazy(() => import('./components/DigitalMarketing'));
+const Communities = lazy(() => import('./components/Communities'));
+const Payments = lazy(() => import('./components/Payments'));
+const Contact = lazy(() => import('./components/Contact'));
+const AIAssistant = lazy(() => import('./components/AIAssistant'));
+const AdminConsole = lazy(() => import('./components/AdminConsole'));
+const Networking = lazy(() => import('./components/Networking'));
+const Events = lazy(() => import('./components/Events'));
+const AuthPortal = lazy(() => import('./components/AuthPortal'));
+const Policies = lazy(() => import('./components/Policies'));
+const Careers = lazy(() => import('./components/Careers'));
 import { DatabaseEngine } from './utils/dbEngine';
 import { initLeaderPhotosSync } from './utils/leaderPhotos';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -163,10 +163,19 @@ interface PrefilledPaymentData {
 
 export default function App() {
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
+  const [hasOpenedAssistant, setHasOpenedAssistant] = useState(false);
   const [currentView, setCurrentView] = useState<AppView>(resolveViewFromUrl);
   const [activePolicyTab, setActivePolicyTab] = useState<string>('terms');
   const [prefilledPayment, setPrefilledPayment] = useState<PrefilledPaymentData | null>(null);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
+
+  const toggleAssistant = (next?: boolean) => {
+    setIsAssistantOpen((prev) => {
+      const value = typeof next === 'boolean' ? next : !prev;
+      if (value) setHasOpenedAssistant(true);
+      return value;
+    });
+  };
 
   const handleViewChange = (view: string) => {
     const targetView = view as AppView;
@@ -215,11 +224,20 @@ export default function App() {
       document.title = 'Careers & Recruitment Portal | S-CODERS (Bharat Tech Developers)';
     }
 
-    // Sync database state, applications, and leader photos from backend server
+    // Sync core database state in background; defer non-critical syncs until browser is idle
     DatabaseEngine.syncWithServer().catch(() => {});
-    DatabaseEngine.syncApplicationsFromServer().catch(() => {});
-    initLeaderPhotosSync().catch(() => {});
-    testConnection().catch(() => {});
+    const runIdleSyncs = () => {
+      DatabaseEngine.syncApplicationsFromServer().catch(() => {});
+      initLeaderPhotosSync().catch(() => {});
+      testConnection().catch(() => {});
+    };
+    const idleWin = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const idleId = typeof idleWin.requestIdleCallback === 'function'
+      ? idleWin.requestIdleCallback(runIdleSyncs, { timeout: 2500 })
+      : window.setTimeout(runIdleSyncs, 1200);
 
     const unsubscribeFirebaseAuth = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser || !fbUser.emailVerified || !fbUser.email) return;
@@ -247,6 +265,11 @@ export default function App() {
     });
 
     return () => {
+      if (typeof idleWin.cancelIdleCallback === 'function') {
+        idleWin.cancelIdleCallback(idleId);
+      } else {
+        window.clearTimeout(idleId);
+      }
       window.removeEventListener('popstate', handleUrlChange);
       window.removeEventListener('hashchange', handleUrlChange);
       unsubscribeFirebaseAuth();
@@ -433,7 +456,7 @@ export default function App() {
       
       {/* Fixed Header Navbar */}
       <Header 
-        onOpenAssistant={() => setIsAssistantOpen(true)} 
+        onOpenAssistant={() => toggleAssistant(true)} 
         currentView={currentView}
         onViewChange={handleViewChange}
         onOpenPayments={() => { setPrefilledPayment(null); setIsPaymentModalOpen(true); }}
@@ -455,7 +478,7 @@ export default function App() {
             >
               {/* Full-screen Hero Banner */}
               <Hero 
-                onOpenAssistant={() => setIsAssistantOpen(true)} 
+                onOpenAssistant={() => toggleAssistant(true)} 
                 onExploreServices={() => { setCurrentView('services'); window.scrollTo(0, 0); }}
               />
 
@@ -922,7 +945,7 @@ export default function App() {
 
         {/* Floating AI Consultant trigger */}
         <button
-          onClick={() => setIsAssistantOpen(!isAssistantOpen)}
+          onClick={() => toggleAssistant()}
           className="w-11 h-11 sm:w-14 sm:h-14 bg-brand-teal hover:bg-white text-brand-dark rounded-full shadow-lg transition-transform hover:scale-110 active:scale-95 flex items-center justify-center relative group cursor-pointer"
           title="S-CODERS AI Consultant"
         >
@@ -934,10 +957,12 @@ export default function App() {
         </button>
       </div>
 
-      {/* Floating AI Assistant Chat panel */}
-      <Suspense fallback={null}>
-        <AIAssistant isOpen={isAssistantOpen} onClose={() => setIsAssistantOpen(false)} />
-      </Suspense>
+      {/* Floating AI Assistant Chat panel — loaded on first open to keep initial bundle lean */}
+      {hasOpenedAssistant && (
+        <Suspense fallback={null}>
+          <AIAssistant isOpen={isAssistantOpen} onClose={() => toggleAssistant(false)} />
+        </Suspense>
+      )}
 
       {/* Contextual Payments Overlay Modal */}
       <AnimatePresence>
