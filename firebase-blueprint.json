@@ -235,6 +235,87 @@
         }
       },
       "required": ["id", "name", "role", "isNonTechnical", "isOpen", "updatedAt"]
+    },
+    "ServiceTcAcceptance": {
+      "title": "ServiceTcAcceptance",
+      "description": "Immutable audit record proving a client accepted S-CODERS Service Terms & Conditions, Payment Policy, and Project Development Policy.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the accepting user."
+        },
+        "serviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "ID of the registered service."
+        },
+        "serviceTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Title of the registered service."
+        },
+        "uniqueKey": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "Client unique registration code (UID)."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 180,
+          "description": "Registered client email address."
+        },
+        "clientName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Client full name."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["AGREED"],
+          "description": "Acceptance status."
+        },
+        "agreedCheckbox": {
+          "type": "boolean",
+          "description": "Confirms mandatory checkbox was explicitly checked by the client."
+        },
+        "policyVersion": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Version of the Terms & Conditions policy accepted."
+        },
+        "acceptedDate": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Human-readable IST date of acceptance."
+        },
+        "acceptedTime": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Human-readable IST time of acceptance."
+        },
+        "acceptedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of acceptance."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "serviceId",
+        "serviceTitle",
+        "uniqueKey",
+        "status",
+        "agreedCheckbox",
+        "acceptedAt"
+      ]
     }
   },
   "firestore": {
@@ -257,6 +338,10 @@
     "/jobCategories/{categoryId}": {
       "schema": { "$ref": "#/entities/JobCategory" },
       "description": "Publicly readable (zero PII) admin-controlled job category Allow/Block status records."
+    },
+    "/serviceTcAcceptances/{acceptanceId}": {
+      "schema": { "$ref": "#/entities/ServiceTcAcceptance" },
+      "description": "Immutable client Terms & Conditions and Payment Policy acceptance audit records."
     }
   }
 }

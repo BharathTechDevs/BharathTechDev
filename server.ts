@@ -1904,16 +1904,28 @@ async function startServer() {
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ extended: true, limit: "50mb" }));
 
-  // Safe lazy initializer for Gemini Client with graceful fallback
+  // Safe lazy initializer for Gemini Client (no fake fallback keys)
   let aiClient: GoogleGenAI | null = null;
   let aiClientKey = "";
-  function getGeminiClient(): GoogleGenAI {
-    const apiKey = (
+  function getConfiguredGeminiApiKey(): string {
+    const raw = (
       process.env.GEMINI_API_KEY ||
       process.env.GOOGLE_API_KEY ||
       process.env.API_KEY ||
-      "AIzaSy_scoders_fallback_key_2026"
+      ""
     ).trim();
+    if (!raw || raw.startsWith("AIzaSy_scoders_fallback") || raw.length < 20) {
+      return "";
+    }
+    return raw;
+  }
+  function getGeminiClient(): GoogleGenAI {
+    const apiKey = getConfiguredGeminiApiKey();
+    if (!apiKey) {
+      throw new Error(
+        "GEMINI_API_KEY is not configured yet. Please add your Gemini API key in Settings > Secrets and re-publish the app."
+      );
+    }
     if (!aiClient || aiClientKey !== apiKey) {
       aiClientKey = apiKey;
       aiClient = new GoogleGenAI({
@@ -1951,143 +1963,228 @@ async function startServer() {
     res.json({ status: "ok", startup: "S-CODERS", razorpay: true, merchantUpiId: "scoders@ybl" });
   });
 
-  // Helper for resilient AI generation with instant intelligent fallbacks
-  async function generateAiOrFallback(prompt: string, fallbackText: string): Promise<string> {
-    const apiKey = (
-      process.env.GEMINI_API_KEY ||
-      process.env.GOOGLE_API_KEY ||
-      process.env.API_KEY ||
-      ""
-    ).trim();
-    if (!apiKey || apiKey.startsWith("AIzaSy_scoders_fallback") || apiKey.length < 20) {
-      return fallbackText;
+  // Dedicated server-side Gemini Interactions API helper for Digital Marketing Suite
+  async function runDigitalMarketingAi(
+    prompt: string,
+    systemInstruction: string
+  ): Promise<{ ok: boolean; text?: string; status?: number; error?: string }> {
+    if (!getConfiguredGeminiApiKey()) {
+      return {
+        ok: false,
+        status: 503,
+        error:
+          "GEMINI_API_KEY is not configured yet. Please add your Gemini API key in Settings > Secrets and re-publish the app to enable live AI Marketing tools.",
+      };
     }
-    try {
-      const ai = getGeminiClient();
-      const res = await ai.models.generateContent({
-        model: "models/gemini-2.5-flash",
-        contents: prompt,
-      });
-      if (res && res.text) {
-        return res.text;
+
+    const ai = getGeminiClient();
+    const maxAttempts = 2;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const interaction = await ai.interactions.create({
+          model: "gemini-helium",
+          input: prompt,
+          system_instruction: systemInstruction,
+          generation_config: { thinking_level: "low" },
+          store: false,
+        });
+
+        const text = interaction.output_text?.trim();
+        if (!text) {
+          return {
+            ok: false,
+            status: 502,
+            error: "Gemini returned an empty response. Please try again with a more specific prompt.",
+          };
+        }
+
+        return { ok: true, text };
+      } catch (err: any) {
+        const rawMsg = String(err?.message || err || "Unknown Gemini API error");
+        const statusCode = Number(err?.status || err?.statusCode || 0);
+        const upperMsg = rawMsg.toUpperCase();
+
+        // Non-retryable client / auth / quota / model errors
+        if (
+          statusCode === 400 && upperMsg.includes("API_KEY") ||
+          statusCode === 401 ||
+          statusCode === 403 ||
+          upperMsg.includes("API_KEY_INVALID") ||
+          upperMsg.includes("PERMISSION_DENIED")
+        ) {
+          return {
+            ok: false,
+            status: statusCode || 403,
+            error:
+              "Gemini API key was rejected or lacks permission. Please verify your GEMINI_API_KEY in Settings > Secrets.",
+          };
+        }
+
+        if (statusCode === 429 || upperMsg.includes("RESOURCE_EXHAUSTED") || upperMsg.includes("QUOTA")) {
+          return {
+            ok: false,
+            status: 429,
+            error:
+              "Gemini API quota or rate limit exceeded. Please wait a moment or check your billing-enabled API key in Settings > Secrets.",
+          };
+        }
+
+        if (statusCode === 404 || upperMsg.includes("NOT_FOUND")) {
+          return {
+            ok: false,
+            status: 502,
+            error: `Gemini model error: ${rawMsg}`,
+          };
+        }
+
+        if (attempt < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, 600 * attempt));
+          continue;
+        }
+
+        console.error("Digital Marketing Gemini API error:", rawMsg);
+        return {
+          ok: false,
+          status: 502,
+          error: `AI generation failed: ${rawMsg}`,
+        };
       }
-    } catch (err) {
-      console.warn("AI generation notice, returning intelligent fallback:", err);
     }
-    return fallbackText;
+
+    return {
+      ok: false,
+      status: 502,
+      error: "AI generation failed. Please try again.",
+    };
   }
 
-  // S-CODERS Digital Marketing AI Endpoints
+  // S-CODERS Digital Marketing AI Endpoints (Interactions API - gemini-helium)
   app.post("/api/digital-marketing/ai-advisor", async (req, res) => {
     try {
       const { businessType, monthlyBudget, primaryObjective, targetAudience } = req.body || {};
-      const prompt = `Act as the S-CODERS AI Marketing Growth Advisor. Analyze this client profile:
-      - Business Type: ${businessType || 'SaaS Tech'}
-      - Monthly Budget: ₹${monthlyBudget || '50000'}
-      - Primary Objective: ${primaryObjective || 'Generate leads'}
-      - Target Audience: ${targetAudience || 'Founders and developers'}
-      
-      Provide a structured, professional growth advisory report with recommended channel budget split, expected monthly leads, projected ROAS, and 3 strategic action items.`;
+      const prompt = `Analyze this client profile and create a tailored growth advisory report:
+- Business Type: ${businessType || "SaaS Tech"}
+- Monthly Budget: ₹${monthlyBudget || "50000"}
+- Primary Objective: ${primaryObjective || "Generate leads"}
+- Target Audience: ${targetAudience || "Founders and developers"}
 
-      const fallback = `### S-CODERS AI Growth Advisory Report (${businessType || 'SaaS Tech'})
-• Recommended Budget Split: 45% Google Search Ads, 30% LinkedIn B2B Targeting, 15% Meta Lead Gen, 10% Retargeting.
-• Estimated Monthly Reach: ~85,000 targeted developers and decision-makers.
-• Projected ROAS: 3.8x - 5.2x within 60 days.
-• Strategic Action Items:
-  1. Deploy high-intent search ads targeting developer tooling keywords.
-  2. Implement automated n8n webhook lead qualification workflows.
-  3. Optimize landing page speed and add interactive calculator widgets.`;
+Provide:
+1. Recommended channel budget split (with exact ₹ amounts and percentages)
+2. Estimated monthly reach and leads range (noting these are projections, not guarantees)
+3. Projected ROAS range
+4. 3 specific, actionable execution steps tailored to this business.`;
 
-      const analysis = await generateAiOrFallback(prompt, fallback);
-      res.json({ success: true, analysis });
+      const result = await runDigitalMarketingAi(
+        prompt,
+        "You are the S-CODERS AI Marketing Growth Advisor representing Bharat Tech Developers (Bengaluru). Give concise, structured, practical marketing strategy reports."
+      );
+      if (!result.ok || !result.text) {
+        return res.status(result.status || 502).json({ success: false, error: result.error || "AI generation failed. Please try again." });
+      }
+      res.json({ success: true, analysis: result.text });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err?.message || 'AI Advisor error' });
+      res.status(500).json({ success: false, error: err?.message || "AI Advisor error" });
     }
   });
 
   app.post("/api/digital-marketing/competitor-audit", async (req, res) => {
     try {
       const { competitorName, competitorWebsite } = req.body || {};
-      const prompt = `Act as S-CODERS Competitor Intelligence AI. Perform a simulated competitive audit for competitor "${competitorName || 'Competitor'}" (${competitorWebsite || 'https://example.com'}).
-      Identify content frequency gaps, SEO keyword opportunities, ad positioning weaknesses, and actionable differentiation strategies for our client to outrank them.`;
+      const prompt = `Perform a structured competitive marketing audit for:
+- Competitor Name: ${competitorName || "Competitor"}
+- Competitor Website: ${competitorWebsite || "https://example.com"}
 
-      const fallback = `### S-CODERS Competitor Intelligence Audit: ${competitorName || 'Target Competitor'}
-• Content Frequency Gaps: Competitor publishes generic weekly blog posts but lacks technical documentation, interactive sandboxes, and video walkthroughs.
-• SEO Keyword Opportunities: High-volume long-tail keywords around "automated AI workflows" and "custom full-stack dev in India" are currently undefended by competitor.
-• Ad Positioning Weaknesses: Competitor relies heavily on generic brand ads without ROI calculators or live developer demos.
-• Differentiation Strategy: Launch lightning-fast interactive previews, transparent pricing calculators, and verified UID developer passports via S-CODERS.`;
+Cover:
+1. Likely content frequency & format gaps
+2. High-intent SEO keyword opportunities
+3. Paid ad positioning weaknesses
+4. Actionable differentiation strategies to outrank them.
+Clearly note that findings are strategic assessments unless live site analytics are supplied.`;
 
-      const audit = await generateAiOrFallback(prompt, fallback);
-      res.json({ success: true, audit });
+      const result = await runDigitalMarketingAi(
+        prompt,
+        "You are the S-CODERS Competitor Intelligence AI. Deliver sharp, structured competitive positioning audits."
+      );
+      if (!result.ok || !result.text) {
+        return res.status(result.status || 502).json({ success: false, error: result.error || "AI generation failed. Please try again." });
+      }
+      res.json({ success: true, audit: result.text });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err?.message || 'Competitor audit error' });
+      res.status(500).json({ success: false, error: err?.message || "Competitor audit error" });
     }
   });
 
   app.post("/api/digital-marketing/content-studio", async (req, res) => {
     try {
       const { brandName, contentType, tone, topic } = req.body || {};
-      const prompt = `Act as S-CODERS AI Automatic Content Studio. Create elite marketing content for brand "${brandName || 'S-CODERS'}".
-      - Content Type: ${contentType || 'Instagram Reel Script / Caption'}
-      - Tone: ${tone || 'Professional, modern and engaging'}
-      - Topic: ${topic || 'Automating developer workflows with AI'}
-      
-      Include hook, body copy, strong call-to-action, and relevant hashtags adhering to brand standards.`;
+      const prompt = `Create high-converting marketing content for:
+- Brand Name: ${brandName || "S-CODERS"}
+- Content Type: ${contentType || "Instagram Reel & Caption"}
+- Tone: ${tone || "Professional, modern and engaging"}
+- Topic / Offer: ${topic || "Automating developer workflows with AI"}
 
-      const fallback = `🔥 [HOOK] Stop wasting 20+ hours a week on manual workflow stitching and disconnected apps!
+Include:
+- Strong Hook
+- Engaging Body Copy
+- Clear Call-to-Action
+- 6-8 relevant hashtags.`;
 
-🚀 [BODY] With S-CODERS (Bharat Tech Developers), we architect lightning-fast AI agents, n8n automations, and scalable React full-stack web applications tailored specifically for high-growth tech enterprises. Built with elite engineering standards out of Bengaluru.
-
-💡 [CALL TO ACTION] Visit our official portal today, secure your unique project pass, and consult our AI growth advisors instantly!
-
-#SCoders #BharatTechDevelopers #AIAutomation #FullStackDev #ReactJS #NodeJS #TechStartup`;
-
-      const content = await generateAiOrFallback(prompt, fallback);
-      res.json({ success: true, content });
+      const result = await runDigitalMarketingAi(
+        prompt,
+        "You are the S-CODERS AI Automatic Content Studio. Write crisp, ready-to-publish marketing copy tailored strictly to the requested brand name and topic."
+      );
+      if (!result.ok || !result.text) {
+        return res.status(result.status || 502).json({ success: false, error: result.error || "AI generation failed. Please try again." });
+      }
+      res.json({ success: true, content: result.text });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err?.message || 'Content studio error' });
+      res.status(500).json({ success: false, error: err?.message || "Content studio error" });
     }
   });
 
   app.post("/api/digital-marketing/campaign-simulator", async (req, res) => {
     try {
       const { budget, duration, objective } = req.body || {};
-      const prompt = `Act as S-CODERS AI Campaign Simulator. Simulate campaign performance based on:
-      - Budget: ₹${budget || '50000'}
-      - Duration: ${duration || '30 Days'}
-      - Objective: ${objective || 'Lead Generation'}
-      
-      Provide estimated impressions, click-through rate (CTR), cost per click (CPC), cost per lead (CPL), and estimated conversions with appropriate non-guarantee methodology notes.`;
+      const prompt = `Simulate expected digital ad campaign performance based on:
+- Ad Budget: ₹${budget || "50000"}
+- Duration: ${duration || "30 Days"}
+- Objective: ${objective || "Lead Generation"}
 
-      const fallback = `### S-CODERS AI Campaign Simulation Report
-• Allocated Budget: ₹${budget || '50000'} over ${duration || '30 Days'} (${objective || 'Lead Generation'})
-• Estimated Impressions: 140,000 - 185,000 targeted views
-• Click-Through Rate (CTR): 3.4% - 4.8%
-• Estimated Cost Per Click (CPC): ₹18.50 - ₹24.00
-• Estimated Cost Per Lead (CPL): ₹210 - ₹320
-• Projected Qualified Leads: ~190 - 240 high-intent inquiries
-• Methodology Note: Projections based on benchmark performance across Indian B2B tech and developer communities.`;
+Provide realistic estimated ranges for Impressions, CTR, CPC (₹), CPL (₹), Qualified Leads/Conversions, and a brief methodology disclaimer explaining that benchmarks are estimates and not guaranteed results.`;
 
-      const simulation = await generateAiOrFallback(prompt, fallback);
-      res.json({ success: true, simulation });
+      const result = await runDigitalMarketingAi(
+        prompt,
+        "You are the S-CODERS AI Campaign Simulator. Compute realistic Indian digital marketing benchmark ranges with clear disclaimers."
+      );
+      if (!result.ok || !result.text) {
+        return res.status(result.status || 502).json({ success: false, error: result.error || "AI generation failed. Please try again." });
+      }
+      res.json({ success: true, simulation: result.text });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err?.message || 'Campaign simulator error' });
+      res.status(500).json({ success: false, error: err?.message || "Campaign simulator error" });
     }
   });
 
   app.post("/api/digital-marketing/multilang-generator", async (req, res) => {
     try {
       const { text, targetLanguage } = req.body || {};
-      const prompt = `Act as S-CODERS Multi-Language Marketing Generator. Translate and culturally localize the following marketing copy into ${targetLanguage || 'Kannada'}, ensuring appropriate regional phrasing and festival marketing tone:
-      "${text || 'Grow your business with S-CODERS custom AI agents and multi-channel marketing.'}"`;
+      const lang = String(targetLanguage || "Kannada").trim();
+      const sourceText = String(text || "Grow your business with custom AI agents and multi-channel marketing.").trim();
+      const prompt = `Translate and culturally localize the following marketing copy into natural, persuasive ${lang} (using the native script of ${lang}, plus a brief English transliteration if helpful):
 
-      const fallback = `[${targetLanguage || 'Kannada'} Localized Copy]:
-ಎಸ್-ಕೋಡರ್ಸ್ (ಭಾರತ್ ಟೆಕ್ ಡೆವಲಪರ್ಸ್) ಜೊತೆಗೆ ನಿಮ್ಮ ವ್ಯಾಪಾರವನ್ನು ಬೆಳೆಸಿ. ಕಸ್ಟಮ್ AI ಏಜೆಂಟ್‌ಗಳು, n8n ಆಟೊಮೇಷನ್ ಮತ್ತು ಅತ್ಯಾಧುನಿಕ ರಿಯಾಕ್ಟ್ ವೆಬ್ ಅಪ್ಲಿಕೇಶನ್‌ಗಳೊಂದಿಗೆ ನಿಮ್ಮ ಡಿಜಿಟಲ್ ಬೆಳವಣಿಗೆಯನ್ನು ವೇಗಗೊಳಿಸಿ. ಇಂದೇ ಸಂಪರ್ಕಿಸಿ!`;
+"${sourceText}"`;
 
-      const translation = await generateAiOrFallback(prompt, fallback);
-      res.json({ success: true, translation });
+      const result = await runDigitalMarketingAi(
+        prompt,
+        "You are the S-CODERS Multi-Language Marketing Generator specializing in regional Indian languages (Kannada, Hindi, Telugu, Tamil, Marathi, Malayalam, Bengali, Gujarati, etc.). Preserve marketing energy and cultural relevance."
+      );
+      if (!result.ok || !result.text) {
+        return res.status(result.status || 502).json({ success: false, error: result.error || "AI generation failed. Please try again." });
+      }
+      res.json({ success: true, translation: result.text });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: err?.message || 'Multi-language error' });
+      res.status(500).json({ success: false, error: err?.message || "Multi-language error" });
     }
   });
 
@@ -3011,18 +3108,19 @@ Return ONLY valid JSON:
           );
 
           const response = await Promise.race([
-            client.models.generateContent({
-              model: "models/gemini-2.5-flash",
-              contents: prompt,
-              config: {
-                responseMimeType: "application/json",
-                temperature: 0.2,
+            client.interactions.create({
+              model: "gemini-helium",
+              input: prompt,
+              response_format: {
+                type: "text",
+                mime_type: "application/json",
               },
+              store: false,
             }),
             timeoutPromise,
           ]);
 
-          const parsed = JSON.parse(response.text || "{}");
+          const parsed = JSON.parse(response.output_text || "{}");
           if (parsed && parsed.errorType) {
             const finalCorrected = sanitizeSourceCode(parsed.correctedCode || sanitizedCode);
             const testResult = await executeCode(effectiveLang, finalCorrected, stdin);
@@ -3149,18 +3247,19 @@ Return ONLY valid JSON with this structure:
       );
 
       const response = await Promise.race([
-        client.models.generateContent({
-          model: "models/gemini-2.5-flash",
-          contents: prompt,
-          config: {
-            responseMimeType: "application/json",
-            temperature: 0.2,
+        client.interactions.create({
+          model: "gemini-helium",
+          input: prompt,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
           },
+          store: false,
         }),
         timeoutPromise
       ]);
 
-      const parsed = JSON.parse(response.text || "{}");
+      const parsed = JSON.parse(response.output_text || "{}");
       return res.json(parsed);
     } catch (err: any) {
       console.warn("[Compiler AI Explain Warning - Returning Structural Breakdown]:", err?.message || err);
@@ -7474,6 +7573,126 @@ Return ONLY valid JSON with this structure:
     }
   });
 
+  // =========================================================================
+  // SERVICES TERMS & CONDITIONS ACCEPTANCE (PERSISTENT DATABASE AUDIT LOG)
+  // =========================================================================
+  app.post("/api/services/tc-acceptance", (req, res) => {
+    try {
+      const b = req.body || {};
+      const serviceId = String(b.serviceId || "").trim().slice(0, 120);
+      const serviceTitle = String(b.serviceTitle || "").trim().slice(0, 200);
+      const uniqueKey = String(b.uniqueKey || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 64);
+      const email = String(b.email || "").trim().toLowerCase().slice(0, 180);
+      const clientName = String(b.clientName || "").trim().slice(0, 120);
+      const status = String(b.status || "").trim().toUpperCase();
+      const agreedCheckbox = b.agreedCheckbox === true;
+
+      if (!serviceId || !serviceTitle || !uniqueKey) {
+        return res.status(400).json({
+          success: false,
+          error: "Service ID, service title, and registration key are required.",
+        });
+      }
+      if (!agreedCheckbox || status !== "AGREED") {
+        return res.status(400).json({
+          success: false,
+          error: "You must explicitly check and agree to the Terms & Conditions before proceeding.",
+        });
+      }
+
+      const now = new Date();
+      const acceptedAt = now.toISOString();
+      const acceptedDate = now.toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        timeZone: "Asia/Kolkata",
+      });
+      const acceptedTime = now.toLocaleTimeString("en-IN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: true,
+        timeZone: "Asia/Kolkata",
+      });
+
+      const record = {
+        id: `TCA-${serviceId}-${uniqueKey}`,
+        serviceId,
+        serviceTitle,
+        uniqueKey,
+        email,
+        clientName,
+        status: "AGREED",
+        agreedCheckbox: true,
+        policyVersion: "v1.0",
+        acceptedAt,
+        acceptedDate,
+        acceptedTime: `${acceptedTime} IST`,
+      };
+
+      const appState = getStoredAppState();
+      const existing: any[] = Array.isArray(appState["db_service_tc_acceptances"])
+        ? [...appState["db_service_tc_acceptances"]]
+        : [];
+      const filtered = existing.filter(
+        (r) => !(String(r?.serviceId || "").trim() === serviceId && String(r?.uniqueKey || "").trim().toUpperCase() === uniqueKey)
+      );
+      filtered.unshift(record);
+      appState["db_service_tc_acceptances"] = filtered.slice(0, 1000);
+      saveStoredAppState(appState);
+
+      return res.json({ success: true, accepted: true, record });
+    } catch (err: any) {
+      console.error("Service T&C Acceptance Save Error:", err);
+      return res.status(500).json({ success: false, error: "Failed to save Terms & Conditions acceptance." });
+    }
+  });
+
+  app.get("/api/services/tc-acceptance", (req, res) => {
+    try {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      const serviceId = String(req.query?.serviceId || "").trim();
+      const uniqueKey = String(req.query?.uniqueKey || "").trim().toUpperCase();
+      if (!serviceId || !uniqueKey) {
+        return res.status(400).json({ success: false, accepted: false, error: "serviceId and uniqueKey are required." });
+      }
+      const appState = getStoredAppState();
+      const list: any[] = Array.isArray(appState["db_service_tc_acceptances"])
+        ? appState["db_service_tc_acceptances"]
+        : [];
+      const match = list.find(
+        (r) =>
+          String(r?.serviceId || "").trim() === serviceId &&
+          String(r?.uniqueKey || "").trim().toUpperCase() === uniqueKey &&
+          r?.status === "AGREED" &&
+          r?.agreedCheckbox === true
+      );
+      return res.json({
+        success: true,
+        accepted: Boolean(match),
+        record: match || null,
+      });
+    } catch (err: any) {
+      console.error("Service T&C Acceptance Lookup Error:", err);
+      return res.status(500).json({ success: false, accepted: false, error: "Failed to verify acceptance status." });
+    }
+  });
+
+  app.get("/api/services/tc-acceptances", (_req, res) => {
+    try {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      const appState = getStoredAppState();
+      const records: any[] = Array.isArray(appState["db_service_tc_acceptances"])
+        ? appState["db_service_tc_acceptances"]
+        : [];
+      return res.json({ success: true, count: records.length, records });
+    } catch (err: any) {
+      console.error("Service T&C Acceptances List Error:", err);
+      return res.status(500).json({ success: false, error: "Failed to fetch acceptance records." });
+    }
+  });
+
   // Verify UID + Expiration + Revocation across Services, Workshops & Events
   app.post("/api/registrations/verify-uid", (req, res) => {
     try {
@@ -11177,33 +11396,28 @@ RESPONSE GUIDELINES:
 5. Provide actionable guidance (e.g., direct email scoders82@gmail.com, WhatsApp phone links, or using the on-site forms).
 6. Represent S-CODERS (Bharat Tech Developers) with authority, technical depth, and warm hospitality.`;
 
-      // Format history into contents structure
-      const contents = [];
-      if (history && Array.isArray(history)) {
-        for (const msg of history) {
-          contents.push({
-            role: msg.role === 'user' ? 'user' : 'model',
-            parts: [{ text: msg.content }]
-          });
-        }
-      }
+      // Format stateless conversation input for Interactions API
+      const hasHistory = Array.isArray(history) && history.length > 0;
+      const interactionInput = hasHistory
+        ? [
+            ...history.map((msg: any) =>
+              msg.role === "user"
+                ? { type: "user_input" as const, content: [{ type: "text" as const, text: String(msg.content || "") }] }
+                : { type: "model_output" as const, content: [{ type: "text" as const, text: String(msg.content || "") }] }
+            ),
+            { type: "user_input" as const, content: [{ type: "text" as const, text: String(message || "") }] },
+          ]
+        : String(message || "");
 
-      // Add the latest message
-      contents.push({
-        role: 'user',
-        parts: [{ text: message }]
+      const response = await client.interactions.create({
+        model: "gemini-helium",
+        input: interactionInput,
+        system_instruction: systemInstruction,
+        generation_config: { thinking_level: "low" },
+        store: false,
       });
 
-      const response = await client.models.generateContent({
-        model: "models/gemini-2.5-flash",
-        contents: contents,
-        config: {
-          systemInstruction: systemInstruction,
-          temperature: 0.7,
-        }
-      });
-
-      res.json({ response: response.text });
+      res.json({ response: response.output_text || "" });
     } catch (error: any) {
       console.error("Gemini Chat Error:", error);
       res.status(500).json({ error: error.message || "An error occurred during response generation." });

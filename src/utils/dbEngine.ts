@@ -1,6 +1,7 @@
 import { AppUser, Service, WorkshopEvent, CandidateApplication } from '../types';
 import { getLeaderPhoto } from './leaderPhotos';
-import { syncRegistrationToFirestore } from '../firebase';
+import { auth, db, syncRegistrationToFirestore } from '../firebase';
+import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 
 // ==========================================
 // 1. DATABASE SCHEMA TYPES
@@ -577,16 +578,209 @@ export class DatabaseEngine {
     } catch {}
   }
 
-  public static recordServiceTcAcceptance(record: any): void {
-    if (typeof window === 'undefined') return;
+  public static async recordServiceTcAcceptance(record: {
+    serviceId: string;
+    serviceTitle: string;
+    uniqueKey: string;
+    acceptedAt: string;
+    acceptedDate: string;
+    acceptedTime: string;
+    email?: string;
+    clientName?: string;
+    status: 'AGREED';
+    agreedCheckbox: boolean;
+    policyVersion?: string;
+  }): Promise<{ success: boolean; record?: any; firestoreSynced?: boolean; error?: string }> {
+    if (!record || record.agreedCheckbox !== true || record.status !== 'AGREED') {
+      return {
+        success: false,
+        error: 'You must explicitly agree to all Terms & Conditions before proceeding.',
+      };
+    }
+
+    const cleanKey = String(record.uniqueKey || 'DEFAULT')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 64) || 'DEFAULT';
+    const cleanServiceId = String(record.serviceId || '').trim().slice(0, 120);
+    const cleanTitle = String(record.serviceTitle || '').trim().slice(0, 200);
+    const cleanEmail = String(record.email || '').trim().toLowerCase().slice(0, 180);
+    const cleanName = String(record.clientName || '').trim().slice(0, 120);
+
+    let persistedRecord: any = {
+      ...record,
+      serviceId: cleanServiceId,
+      serviceTitle: cleanTitle,
+      uniqueKey: cleanKey,
+      email: cleanEmail,
+      clientName: cleanName,
+      policyVersion: record.policyVersion || 'v1.0',
+      timestamp: record.acceptedAt || new Date().toISOString(),
+    };
+
+    // 1. Authoritative Server DB persistence
+    let serverOk = false;
     try {
-      const list = this.getStored('db_service_tc_acceptances', []);
-      list.unshift({
-        ...record,
-        timestamp: record.acceptedAt || new Date().toISOString(),
+      const res = await fetch('/api/services/tc-acceptance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          serviceId: cleanServiceId,
+          serviceTitle: cleanTitle,
+          uniqueKey: cleanKey,
+          email: cleanEmail,
+          clientName: cleanName,
+          status: 'AGREED',
+          agreedCheckbox: true,
+        }),
       });
-      this.setStored('db_service_tc_acceptances', list.slice(0, 200));
-    } catch (e) {}
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success && data?.record) {
+        serverOk = true;
+        persistedRecord = {
+          ...persistedRecord,
+          ...data.record,
+          timestamp: data.record.acceptedAt || persistedRecord.acceptedAt,
+        };
+      }
+    } catch (err) {
+      console.warn('Server T&C acceptance save warning:', err);
+    }
+
+    // 2. Cloud Firestore immutable audit persistence (when signed in via verified Google Auth)
+    let firestoreSynced = false;
+    try {
+      const fbUser = auth?.currentUser;
+      if (db && fbUser && fbUser.emailVerified) {
+        const safeDocId = `${fbUser.uid}_${cleanServiceId}_${cleanKey}`
+          .replace(/[^A-Za-z0-9_-]/g, '')
+          .slice(0, 140);
+        const ref = doc(db, 'serviceTcAcceptances', safeDocId);
+        const existing = await getDoc(ref);
+        if (!existing.exists()) {
+          const payload: Record<string, any> = {
+            ownerUid: fbUser.uid,
+            serviceId: cleanServiceId,
+            serviceTitle: cleanTitle,
+            uniqueKey: cleanKey,
+            status: 'AGREED',
+            agreedCheckbox: true,
+            policyVersion: persistedRecord.policyVersion || 'v1.0',
+            acceptedDate: String(persistedRecord.acceptedDate || '').slice(0, 40),
+            acceptedTime: String(persistedRecord.acceptedTime || '').slice(0, 40),
+            acceptedAt: serverTimestamp(),
+          };
+          if (cleanEmail && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanEmail)) {
+            payload.email = cleanEmail;
+          }
+          if (cleanName) {
+            payload.clientName = cleanName;
+          }
+          await setDoc(ref, payload);
+        }
+        firestoreSynced = true;
+      }
+    } catch (err) {
+      console.warn('Firestore T&C acceptance sync warning:', err);
+    }
+
+    // 3. Local cache (mirrors database result only after validation)
+    if (typeof window !== 'undefined' && (serverOk || firestoreSynced)) {
+      try {
+        localStorage.setItem(`scoders_service_tc_${cleanServiceId}_${cleanKey}`, 'true');
+        localStorage.setItem(
+          `scoders_service_tc_record_${cleanServiceId}_${cleanKey}`,
+          JSON.stringify(persistedRecord)
+        );
+        const list = this.getStored('db_service_tc_acceptances', []);
+        const filtered = list.filter(
+          (r: any) =>
+            !(
+              String(r?.serviceId || '').trim() === cleanServiceId &&
+              String(r?.uniqueKey || '').trim().toUpperCase() === cleanKey
+            )
+        );
+        filtered.unshift(persistedRecord);
+        this.setStored('db_service_tc_acceptances', filtered.slice(0, 200));
+      } catch {}
+    }
+
+    if (!serverOk && !firestoreSynced) {
+      return {
+        success: false,
+        error: 'Unable to record your Terms & Conditions acceptance in the database. Please check your connection and try again.',
+      };
+    }
+
+    return { success: true, record: persistedRecord, firestoreSynced };
+  }
+
+  public static async checkServiceTcAcceptance(
+    serviceId: string,
+    uniqueKey: string
+  ): Promise<{ accepted: boolean; record: any | null }> {
+    const cleanServiceId = String(serviceId || '').trim();
+    const cleanKey = String(uniqueKey || 'DEFAULT')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '') || 'DEFAULT';
+
+    // 1. Check authoritative server database
+    try {
+      const res = await fetch(
+        `/api/services/tc-acceptance?serviceId=${encodeURIComponent(cleanServiceId)}&uniqueKey=${encodeURIComponent(cleanKey)}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.accepted && data?.record) {
+          if (typeof window !== 'undefined') {
+            try {
+              localStorage.setItem(`scoders_service_tc_${cleanServiceId}_${cleanKey}`, 'true');
+              localStorage.setItem(
+                `scoders_service_tc_record_${cleanServiceId}_${cleanKey}`,
+                JSON.stringify(data.record)
+              );
+            } catch {}
+          }
+          return { accepted: true, record: data.record };
+        }
+      }
+    } catch (err) {
+      console.warn('Server T&C verification warning:', err);
+    }
+
+    // 2. Check Cloud Firestore (when authenticated)
+    try {
+      const fbUser = auth?.currentUser;
+      if (db && fbUser && fbUser.emailVerified) {
+        const safeDocId = `${fbUser.uid}_${cleanServiceId}_${cleanKey}`
+          .replace(/[^A-Za-z0-9_-]/g, '')
+          .slice(0, 140);
+        const snap = await getDoc(doc(db, 'serviceTcAcceptances', safeDocId));
+        if (snap.exists()) {
+          const raw = snap.data() || {};
+          if (raw.status === 'AGREED' && raw.agreedCheckbox === true) {
+            return {
+              accepted: true,
+              record: {
+                ...raw,
+                acceptedAt:
+                  raw.acceptedAt && typeof raw.acceptedAt.toDate === 'function'
+                    ? raw.acceptedAt.toDate().toISOString()
+                    : raw.acceptedAt || '',
+              },
+            };
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('Firestore T&C verification warning:', err);
+    }
+
+    // Fail-closed: require explicit acceptance in the modal if database does not confirm agreement
+    return { accepted: false, record: null };
   }
 
   public static clearClientSessionData(): void {

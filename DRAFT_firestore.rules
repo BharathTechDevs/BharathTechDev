@@ -79,6 +79,45 @@ service cloud.firestore {
         data.updatedAt == request.time;
     }
 
+    function isValidServiceTcAcceptance(data) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'serviceId',
+          'serviceTitle',
+          'uniqueKey',
+          'status',
+          'agreedCheckbox',
+          'acceptedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid',
+          'serviceId',
+          'serviceTitle',
+          'uniqueKey',
+          'email',
+          'clientName',
+          'status',
+          'agreedCheckbox',
+          'policyVersion',
+          'acceptedDate',
+          'acceptedTime',
+          'acceptedAt'
+        ]) &&
+        data.ownerUid == request.auth.uid &&
+        validStringLen(data.serviceId, 1, 120) &&
+        validStringLen(data.serviceTitle, 1, 200) &&
+        data.uniqueKey is string &&
+        data.uniqueKey.matches('^[A-Z0-9_\\-]{2,64}$') &&
+        (!('email' in data) || data.email == '' || validEmail(data.email)) &&
+        (!('clientName' in data) || validStringLen(data.clientName, 0, 120)) &&
+        data.status == 'AGREED' &&
+        data.agreedCheckbox == true &&
+        (!('policyVersion' in data) || validStringLen(data.policyVersion, 0, 32)) &&
+        (!('acceptedDate' in data) || validStringLen(data.acceptedDate, 0, 40)) &&
+        (!('acceptedTime' in data) || validStringLen(data.acceptedTime, 0, 40)) &&
+        data.acceptedAt == request.time;
+    }
+
     function isValidRegistration(data) {
       return data.keys().hasAll([
           'ownerUid',
@@ -226,6 +265,16 @@ service cloud.firestore {
           'updatedBy',
           'updatedAt'
         ]);
+      allow delete: if isAdmin();
+    }
+
+    match /serviceTcAcceptances/{acceptanceId} {
+      allow get: if isSignedIn() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        acceptanceId.matches('^[A-Za-z0-9_\\-]{4,140}$') &&
+        isValidServiceTcAcceptance(request.resource.data);
+      allow update: if false;
       allow delete: if isAdmin();
     }
 

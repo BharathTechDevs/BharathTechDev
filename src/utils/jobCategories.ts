@@ -1,6 +1,6 @@
 import { JobCategoryConfig } from '../types';
 import { auth, db } from '../firebase';
-import { collection, doc, getDocs, serverTimestamp, setDoc } from 'firebase/firestore';
+import { collection, doc, getDocs, limit, onSnapshot, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 
 export const DEFAULT_CLOSED_MESSAGE =
   'Applications for this position are currently closed. Please check back later or apply to an open position.';
@@ -221,6 +221,48 @@ export function notifyJobCategoriesUpdated(): void {
   }
 }
 
+export function isFirestoreAdminConnected(): boolean {
+  return Boolean(db && auth?.currentUser && auth.currentUser.emailVerified);
+}
+
+function getLatestUpdatedAt(categories: JobCategoryConfig[], fallback = ''): string {
+  let latestMs = fallback ? Date.parse(fallback) : 0;
+  let latestIso = Number.isFinite(latestMs) && latestMs > 0 ? fallback : '';
+  for (const cat of categories) {
+    if (!cat.updatedAt) continue;
+    const ms = Date.parse(cat.updatedAt);
+    if (Number.isFinite(ms) && ms > latestMs) {
+      latestMs = ms;
+      latestIso = cat.updatedAt;
+    }
+  }
+  return latestIso;
+}
+
+function mapFirestoreDocsToCategories(docs: any[]): JobCategoryConfig[] {
+  const mapped = docs.map((d) => {
+    const raw = typeof d.data === 'function' ? d.data() || {} : d || {};
+    return {
+      ...raw,
+      id: raw.id || d.id,
+      updatedAt:
+        raw.updatedAt && typeof raw.updatedAt.toDate === 'function'
+          ? raw.updatedAt.toDate().toISOString()
+          : typeof raw.updatedAt === 'string'
+          ? raw.updatedAt
+          : '',
+    } as Partial<JobCategoryConfig>;
+  });
+  return mergeJobCategories(mapped);
+}
+
+function buildJobCategoriesQuery() {
+  if (auth?.currentUser?.emailVerified) {
+    return query(collection(db, 'jobCategories'), limit(50));
+  }
+  return query(collection(db, 'jobCategories'), where('isOpen', 'in', [true, false]), limit(50));
+}
+
 /**
  * Mirror a single category update to Cloud Firestore if an authenticated verified admin is active.
  * Non-blocking: backend database API remains authoritative for all unauthenticated candidates too.
@@ -249,70 +291,119 @@ async function syncSingleCategoryToFirestore(category: JobCategoryConfig): Promi
 }
 
 /**
- * Fetch live job category Allow/Block status directly from the database.
- * Always fails closed (`isOpen: false`) if the database is unreachable.
+ * Fetch live job category Allow/Block status from both Server DB and Cloud Firestore.
+ * Uses the source with the newest admin updatedAt timestamp so toggles persist even across
+ * server restarts/redeploys. Always fails closed (`isOpen: false`) if unreachable.
  */
 export async function fetchJobCategoriesFromDatabase(): Promise<{
   categories: JobCategoryConfig[];
   source: 'server' | 'firestore' | 'fallback-closed';
   updatedAt: string;
 }> {
-  // 1. Primary authoritative database API (works for all public candidates and admins)
-  try {
-    const res = await fetch('/api/careers/job-categories', {
-      cache: 'no-store',
-      headers: { Pragma: 'no-cache', 'Cache-Control': 'no-cache' },
-    });
-    if (res.ok) {
+  let serverResult: { categories: JobCategoryConfig[]; updatedAt: string } | null = null;
+  let firestoreResult: { categories: JobCategoryConfig[]; updatedAt: string } | null = null;
+
+  const [serverFetch, firestoreFetch] = await Promise.allSettled([
+    (async () => {
+      const res = await fetch('/api/careers/job-categories', {
+        cache: 'no-store',
+        headers: { Pragma: 'no-cache', 'Cache-Control': 'no-cache' },
+      });
+      if (!res.ok) return null;
       const data = await res.json();
       if (data && data.success && Array.isArray(data.categories)) {
         const merged = mergeJobCategories(data.categories);
         return {
           categories: merged,
-          source: 'server',
-          updatedAt: data.updatedAt || new Date().toISOString(),
+          updatedAt: getLatestUpdatedAt(merged, typeof data.updatedAt === 'string' ? data.updatedAt : ''),
         };
       }
-    }
-  } catch (err) {
-    console.warn('Job categories server fetch warning:', err);
+      return null;
+    })(),
+    (async () => {
+      if (!db) return null;
+      const snap = await getDocs(buildJobCategoriesQuery());
+      if (snap.empty) return null;
+      const merged = mapFirestoreDocsToCategories(snap.docs);
+      return {
+        categories: merged,
+        updatedAt: getLatestUpdatedAt(merged),
+      };
+    })(),
+  ]);
+
+  if (serverFetch.status === 'fulfilled' && serverFetch.value) {
+    serverResult = serverFetch.value;
+  }
+  if (firestoreFetch.status === 'fulfilled' && firestoreFetch.value) {
+    firestoreResult = firestoreFetch.value;
   }
 
-  // 2. Secondary fallback: Cloud Firestore public read (read-only)
-  try {
-    if (db) {
-      const snap = await getDocs(collection(db, 'jobCategories'));
-      if (!snap.empty) {
-        const docs = snap.docs.map((d) => {
-          const raw = d.data() || {};
-          return {
-            ...raw,
-            id: raw.id || d.id,
-            updatedAt:
-              raw.updatedAt && typeof raw.updatedAt.toDate === 'function'
-                ? raw.updatedAt.toDate().toISOString()
-                : typeof raw.updatedAt === 'string'
-                ? raw.updatedAt
-                : '',
-          } as Partial<JobCategoryConfig>;
-        });
-        return {
-          categories: mergeJobCategories(docs),
-          source: 'firestore',
-          updatedAt: new Date().toISOString(),
-        };
-      }
+  if (firestoreResult && serverResult) {
+    const fsMs = firestoreResult.updatedAt ? Date.parse(firestoreResult.updatedAt) : 0;
+    const srvMs = serverResult.updatedAt ? Date.parse(serverResult.updatedAt) : 0;
+    if (fsMs > srvMs) {
+      return {
+        categories: firestoreResult.categories,
+        source: 'firestore',
+        updatedAt: firestoreResult.updatedAt,
+      };
     }
-  } catch (err) {
-    console.warn('Job categories Firestore read warning:', err);
+    return {
+      categories: serverResult.categories,
+      source: 'server',
+      updatedAt: serverResult.updatedAt,
+    };
   }
 
-  // 3. Fail-closed safety default (never accidentally expose blocked categories)
+  if (firestoreResult) {
+    return {
+      categories: firestoreResult.categories,
+      source: 'firestore',
+      updatedAt: firestoreResult.updatedAt,
+    };
+  }
+
+  if (serverResult) {
+    return {
+      categories: serverResult.categories,
+      source: 'server',
+      updatedAt: serverResult.updatedAt,
+    };
+  }
+
+  // Fail-closed safety default (never accidentally expose blocked categories)
   return {
     categories: DEFAULT_JOB_CATEGORIES.map((c) => ({ ...c, isOpen: false })),
     source: 'fallback-closed',
     updatedAt: '',
   };
+}
+
+/**
+ * Subscribe to real-time job category Allow/Block updates in Cloud Firestore.
+ * Gracefully no-ops if Firestore is unavailable or denies unauthenticated list access.
+ */
+export function subscribeJobCategoriesFromFirestore(
+  onUpdate: (categories: JobCategoryConfig[], updatedAt: string) => void
+): () => void {
+  if (!db) return () => {};
+  try {
+    return onSnapshot(
+      buildJobCategoriesQuery(),
+      (snap) => {
+        if (snap.empty) return;
+        const merged = mapFirestoreDocsToCategories(snap.docs);
+        onUpdate(merged, getLatestUpdatedAt(merged));
+      },
+      (err) => {
+        console.warn('Job categories live listener notice:', err?.message || err);
+      }
+    );
+  } catch (err) {
+    console.warn('Job categories live listener unavailable:', err);
+    return () => {};
+  }
 }
 
 export async function toggleJobCategoryInDatabase(params: {

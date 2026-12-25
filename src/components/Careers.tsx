@@ -27,6 +27,7 @@ import {
   JOB_CATEGORIES_EVENT,
   fetchJobCategoriesFromDatabase,
   findCategoryConfig,
+  subscribeJobCategoriesFromFirestore,
 } from '../utils/jobCategories';
 
 interface CareersProps {
@@ -774,9 +775,26 @@ export default function Careers({ onNavigate }: CareersProps) {
     const onFocusOrEvent = () => {
       refreshJobCategories();
     };
+    const unsubscribeFirestore = subscribeJobCategoriesFromFirestore((categories) => {
+      setJobCategories(categories);
+      setLoadingJobCategories(false);
+      setSelectedSector((prevSector) => {
+        const prevCfg = findCategoryConfig(categories, prevSector);
+        if (prevCfg && prevCfg.isOpen) return prevSector;
+        const firstOpen = categories.find((c) => c.isOpen);
+        if (firstOpen) {
+          const matchedSector = SECTORS.find((s) => s.id === firstOpen.id);
+          setRoleTitle(matchedSector?.role || firstOpen.role);
+          return firstOpen.name;
+        }
+        setRoleTitle('');
+        return '';
+      });
+    });
     window.addEventListener('focus', onFocusOrEvent);
     window.addEventListener(JOB_CATEGORIES_EVENT, onFocusOrEvent);
     return () => {
+      unsubscribeFirestore();
       window.removeEventListener('focus', onFocusOrEvent);
       window.removeEventListener(JOB_CATEGORIES_EVENT, onFocusOrEvent);
     };
@@ -2030,11 +2048,12 @@ export default function Careers({ onNavigate }: CareersProps) {
                   <input
                     type="text"
                     required
+                    disabled={!selectedSector || loadingJobCategories}
                     list="all-roles-datalist"
                     value={roleTitle}
                     onChange={(e) => setRoleTitle(e.target.value)}
-                    placeholder="e.g. AI Workflow Engineer, Frontend Developer..."
-                    className="w-full bg-brand-dark/70 border border-white/15 rounded-xl px-4 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-brand-teal transition-colors"
+                    placeholder={selectedSector ? "e.g. AI Workflow Engineer, Frontend Developer..." : "No open positions available right now"}
+                    className="w-full bg-brand-dark/70 border border-white/15 rounded-xl px-4 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-brand-teal transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                   <datalist id="all-roles-datalist">
                     {Array.from(

@@ -13,12 +13,15 @@ import {
   Edit3,
   Save,
   X,
+  Cloud,
 } from 'lucide-react';
 import { CandidateApplication, JobCategoryConfig } from '../../types';
+import { auth, signInWithGooglePopup } from '../../firebase';
 import {
   DEFAULT_CLOSED_MESSAGE,
   DEFAULT_JOB_CATEGORIES,
   fetchJobCategoriesFromDatabase,
+  isFirestoreAdminConnected,
   saveAllJobCategoriesInDatabase,
   toggleJobCategoryInDatabase,
 } from '../../utils/jobCategories';
@@ -41,6 +44,8 @@ export default function JobCategoriesAdmin({
   const [searchQuery, setSearchQuery] = useState('');
   const [filterMode, setFilterMode] = useState<'ALL' | 'OPEN' | 'BLOCKED'>('ALL');
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [firestoreConnected, setFirestoreConnected] = useState<boolean>(() => isFirestoreAdminConnected());
+  const [connectingCloud, setConnectingCloud] = useState(false);
 
   // Per-category custom closed message editing
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
@@ -63,6 +68,21 @@ export default function JobCategoriesAdmin({
       setCategories(result.categories);
       setDbSource(result.source);
       setLastUpdated(result.updatedAt || '');
+      // Auto-heal Server DB if Cloud Firestore holds a newer admin configuration (e.g. after server restart)
+      if (result.source === 'firestore') {
+        fetch('/api/careers/job-categories', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            categories: result.categories.map((c) => ({
+              id: c.id,
+              isOpen: Boolean(c.isOpen),
+              closedMessage: c.closedMessage || DEFAULT_CLOSED_MESSAGE,
+            })),
+            updatedBy: 'Firestore Sync',
+          }),
+        }).catch(() => {});
+      }
       if (showToast) {
         showNotice('success', 'Synced latest job category Allow/Block status from database.');
       }
@@ -75,7 +95,39 @@ export default function JobCategoriesAdmin({
 
   useEffect(() => {
     loadCategories(false);
+    if (auth && typeof auth.onAuthStateChanged === 'function') {
+      const unsub = auth.onAuthStateChanged(() => {
+        setFirestoreConnected(isFirestoreAdminConnected());
+      });
+      return () => unsub();
+    }
   }, [loadCategories]);
+
+  const handleConnectFirestoreAdmin = async () => {
+    setConnectingCloud(true);
+    try {
+      await signInWithGooglePopup();
+      const connected = isFirestoreAdminConnected();
+      setFirestoreConnected(connected);
+      if (connected) {
+        const res = await saveAllJobCategoriesInDatabase(categories, auth?.currentUser?.email || 'Admin Console');
+        if (res.success) {
+          setCategories(res.categories);
+          setLastUpdated(new Date().toISOString());
+          showNotice(
+            'success',
+            res.firestoreSynced
+              ? 'Connected Google Admin & synced all job category toggles to Cloud Firestore.'
+              : 'Google signed in. If Cloud Firestore rejected writes, verify this email is in the admin list.'
+          );
+        }
+      }
+    } catch (err: any) {
+      showNotice('error', err?.message || 'Google Admin sign-in cancelled or failed.');
+    } finally {
+      setConnectingCloud(false);
+    }
+  };
 
   const handleToggle = async (category: JobCategoryConfig) => {
     const nextState = !category.isOpen;
@@ -93,10 +145,10 @@ export default function JobCategoriesAdmin({
       }
       setCategories(res.categories);
       setLastUpdated(new Date().toISOString());
-      setDbSource('server');
+      setDbSource(res.firestoreSynced ? 'firestore' : 'server');
       showNotice(
         'success',
-        `${category.name} is now ${nextState ? 'OPEN (accepting applications)' : 'BLOCKED (closed)'}.`
+        `${category.name} is now ${nextState ? 'OPEN (accepting applications)' : 'BLOCKED (closed)'}${res.firestoreSynced ? ' — synced to Cloud Firestore & Server DB.' : ' — saved to Server DB.'}`
       );
     } catch {
       showNotice('error', 'Network error while updating category status in database.');
@@ -241,9 +293,20 @@ export default function JobCategoriesAdmin({
                 {dbSource === 'server'
                   ? 'Live Server DB Active'
                   : dbSource === 'firestore'
-                  ? 'Firestore Read Active'
+                  ? 'Cloud Firestore Synced'
                   : 'Offline Fail-Closed'}
               </span>
+              {!firestoreConnected && (
+                <button
+                  type="button"
+                  disabled={connectingCloud}
+                  onClick={handleConnectFirestoreAdmin}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/5 hover:bg-white/10 border border-white/15 text-gray-200 text-[10px] font-mono font-bold uppercase cursor-pointer disabled:opacity-50"
+                >
+                  <Cloud className="w-3.5 h-3.5 text-brand-teal" />
+                  <span>{connectingCloud ? 'Connecting...' : 'Enable Firestore Cloud Sync'}</span>
+                </button>
+              )}
             </div>
             <h2 className="text-xl sm:text-2xl font-display font-bold text-white">
               Job Category Allow / Block Control Panel
