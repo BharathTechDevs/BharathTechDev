@@ -8,13 +8,12 @@ import {
 } from 'firebase/auth';
 import {
   initializeFirestore,
-  disableNetwork,
-  enableNetwork,
   doc,
   getDoc,
   getDocFromServer,
   setDoc,
   updateDoc,
+  deleteDoc,
   collection,
   query,
   where,
@@ -33,7 +32,10 @@ try {
   app = initializeApp(firebaseConfig);
   db = initializeFirestore(
     app,
-    { experimentalForceLongPolling: true },
+    {
+      experimentalAutoDetectLongPolling: true,
+      experimentalLongPollingOptions: { timeoutSeconds: 8 },
+    },
     firebaseConfig.firestoreDatabaseId
   );
   auth = getAuth(app);
@@ -49,17 +51,6 @@ try {
 }
 
 export { app, db, auth, googleProvider };
-
-if (typeof console !== 'undefined') {
-  const originalWarn = console.warn;
-  console.warn = (...args: any[]) => {
-    const msg = String(args[0] || '');
-    if (msg.includes('Could not reach Cloud Firestore backend') || (msg.includes('Firestore') && msg.includes('offline'))) {
-      return;
-    }
-    originalWarn(...args);
-  };
-}
 
 export enum OperationType {
   CREATE = 'create',
@@ -121,24 +112,26 @@ let connectionTestPromise: Promise<void> | null = null;
 
 async function isFirestoreRestReachable(): Promise<boolean> {
   if (typeof fetch !== 'function') return false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
       firebaseConfig.projectId
     )}/databases/${encodeURIComponent(
       firebaseConfig.firestoreDatabaseId
     )}/documents/test/connection?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
     const res = await fetch(url, { method: 'GET', signal: controller.signal });
-    clearTimeout(timer);
     // 200 (found) or 403 (PERMISSION_DENIED from active security rules) proves the project/database config is live.
     return res.status === 200 || res.status === 403;
   } catch {
     return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 export async function testConnection(): Promise<void> {
+  if (!db) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return;
   }
@@ -146,36 +139,21 @@ export async function testConnection(): Promise<void> {
     return connectionTestPromise;
   }
   connectionTestPromise = (async () => {
+    const restReachable = await isFirestoreRestReachable();
+    if (!restReachable) {
+      // Browser/network cannot currently reach firestore.googleapis.com; skip Watch stream probe to avoid a 10s offline error.
+      return;
+    }
     try {
       await getDocFromServer(doc(db, 'test', 'connection'));
     } catch (error: any) {
       const msg = error instanceof Error ? error.message : String(error || '');
-      // A permission-denied response proves Cloud Firestore responded immediately via HTTPS long-polling.
+      // A permission-denied response proves Cloud Firestore responded immediately.
       if (error?.code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
         return;
       }
       if (msg.includes('the client is offline') || msg.includes('Could not reach Cloud Firestore')) {
-        const restReachable = await isFirestoreRestReachable();
-        if (restReachable) {
-          return;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 1200));
-        try {
-          await disableNetwork(db);
-          await enableNetwork(db);
-          await getDocFromServer(doc(db, 'test', 'connection'));
-        } catch (retryError: any) {
-          const retryMsg = retryError instanceof Error ? retryError.message : String(retryError || '');
-          if (retryError?.code === 'permission-denied' || retryMsg.includes('Missing or insufficient permissions')) {
-            return;
-          }
-          if (retryMsg.includes('the client is offline') || retryMsg.includes('Could not reach Cloud Firestore')) {
-            const restOkAfterRetry = await isFirestoreRestReachable();
-            if (!restOkAfterRetry) {
-              console.warn('Firestore direct client connectivity unavailable on this network; using S-CODERS server API fallback.');
-            }
-          }
-        }
+        console.warn('Firestore WebChannel connection timed out; using S-CODERS server API fallback.');
       }
     }
   })().finally(() => {
@@ -411,6 +389,50 @@ export async function fetchUserRegistrationsFromFirestore(): Promise<CloudRegist
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
+}
+
+export async function deleteRegistrationFromFirestore(uid: string): Promise<boolean> {
+  const fbUser = auth?.currentUser;
+  if (!fbUser || !fbUser.emailVerified || !db) return false;
+
+  const cleanUid = sanitizeDocKeyPart(uid);
+  if (cleanUid.length < 4) return false;
+
+  const docId = buildRegistrationDocId(fbUser.uid, cleanUid);
+  const path = `registrations/${docId}`;
+
+  try {
+    await deleteDoc(doc(db, 'registrations', docId));
+  } catch (err) {
+    console.warn(`Firestore registration delete warning [${path}]:`, err);
+    return false;
+  }
+
+  try {
+    const privRef = doc(db, 'users', fbUser.uid, 'private', 'info');
+    const existingPriv = await getDoc(privRef);
+    if (existingPriv.exists()) {
+      const prevData = existingPriv.data();
+      const prevUids: string[] = Array.isArray(prevData?.linkedUids) ? prevData.linkedUids : [];
+      const nextUids = prevUids.filter((u) => sanitizeDocKeyPart(u) !== cleanUid);
+      if (nextUids.length !== prevUids.length) {
+        await setDoc(
+          privRef,
+          {
+            email: clip((prevData?.email || fbUser.email || '').toLowerCase(), 180),
+            phone: clip(prevData?.phone ?? '', 40),
+            company: clip(prevData?.company ?? '', 180),
+            linkedUids: nextUids,
+            updatedAt: serverTimestamp(),
+          }
+        );
+      }
+    }
+  } catch (err) {
+    console.warn(`Firestore linkedUids cleanup warning [${path}]:`, err);
+  }
+
+  return true;
 }
 
 export async function fetchUserPrivateInfoFromFirestore(): Promise<{

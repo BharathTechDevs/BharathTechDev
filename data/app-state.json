@@ -857,15 +857,6 @@
     }
   },
   "scoders_registered_workshops": {
-    "w-1": {
-      "key": "BTD-WKSP-W-1-RLZU-H9TA",
-      "name": "Bhuvan M",
-      "email": "bhuvan@scoders.com",
-      "role": "Developer",
-      "tickets": 1,
-      "totalPaid": 1,
-      "timestamp": "2026-09-27"
-    },
     "wksp-reactor-ai": {
       "key": "BTD-WKSP-AI-73891-RAHUL",
       "name": "Rahul Joshi",

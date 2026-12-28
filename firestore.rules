@@ -242,7 +242,7 @@ service cloud.firestore {
           isAdmin() ||
           (resource.data.ownerUid == request.auth.uid && ownerRegistrationImmutableFieldsUnchanged())
         );
-      allow delete: if isAdmin();
+      allow delete: if isSignedIn() && (resource.data.ownerUid == request.auth.uid || isAdmin());
     }
 
     match /jobCategories/{categoryId} {

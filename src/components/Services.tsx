@@ -72,6 +72,13 @@ export default function Services({ onPayDeposit, onSelectService }: ServicesProp
       const dbRegs = DatabaseEngine.getServiceRegistrations();
       if (Array.isArray(dbRegs)) {
         for (const reg of dbRegs) {
+          if (
+            reg.projectStatus === 'Cancelled' ||
+            (reg.projectStatus as string) === 'Revoked' ||
+            Boolean((reg as any).isRevoked)
+          ) {
+            continue;
+          }
           const regKey = String(reg.uniqueKey || '').trim().toUpperCase();
           const regEmail = String(reg.clientProfile?.email || '').trim().toLowerCase();
           const belongsToUser = Boolean(activeEmail && regEmail === activeEmail);

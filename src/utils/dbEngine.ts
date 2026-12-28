@@ -1,6 +1,6 @@
 import { AppUser, Service, WorkshopEvent, CandidateApplication } from '../types';
 import { getLeaderPhoto } from './leaderPhotos';
-import { auth, db, syncRegistrationToFirestore } from '../firebase';
+import { auth, db, syncRegistrationToFirestore, deleteRegistrationFromFirestore } from '../firebase';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 
 // ==========================================
@@ -578,6 +578,19 @@ export class DatabaseEngine {
     } catch {}
   }
 
+  public static removeSessionUnlockedUids(uids: Iterable<string>): void {
+    try {
+      const removeSet = new Set<string>();
+      for (const uid of uids) {
+        const clean = String(uid || '').trim().toUpperCase();
+        if (clean) removeSet.add(clean);
+      }
+      if (removeSet.size === 0) return;
+      const filtered = this.getSessionUnlockedUids().filter((u) => !removeSet.has(u));
+      localStorage.setItem('scoders_session_unlocked_uids', JSON.stringify(filtered));
+    } catch {}
+  }
+
   public static async recordServiceTcAcceptance(record: {
     serviceId: string;
     serviceTitle: string;
@@ -1107,74 +1120,112 @@ export class DatabaseEngine {
           const activeUser = userStr ? JSON.parse(userStr) : null;
           const activeEmail = String(activeUser?.email || '').trim().toLowerCase();
           if (activeEmail) {
-            const svcRegs: any[] = Array.isArray(serverState['db_service_registrations'])
-              ? serverState['db_service_registrations']
-              : [];
-            const currentSvcMap = JSON.parse(localStorage.getItem('scoders_registered_services') || '{}');
-            let svcMapTouched = false;
-            for (const reg of svcRegs) {
-              const regEmail = String(reg?.clientProfile?.email || '').trim().toLowerCase();
-              if (regEmail === activeEmail && reg?.serviceId && reg?.uniqueKey) {
-                const resolvedNotes = reg.notes || reg.projectRequirements || currentSvcMap[reg.serviceId]?.notes || '';
-                currentSvcMap[reg.serviceId] = {
-                  ...(currentSvcMap[reg.serviceId] || {}),
-                  key: reg.uniqueKey,
-                  name: reg.clientProfile?.name || currentSvcMap[reg.serviceId]?.name || 'Registered Client',
-                  email: regEmail,
-                  role: reg.clientProfile?.company || currentSvcMap[reg.serviceId]?.role || 'Client Partner',
-                  phone: reg.clientProfile?.phone || currentSvcMap[reg.serviceId]?.phone || '',
-                  requirements: reg.projectRequirements || currentSvcMap[reg.serviceId]?.requirements || resolvedNotes || '',
-                  notes: resolvedNotes,
-                  budget: reg.budget || currentSvcMap[reg.serviceId]?.budget || 'TBD',
-                  timeline: reg.timeline || currentSvcMap[reg.serviceId]?.timeline || 'TBD',
-                  chatId: reg.chatId || `chat-svc-${reg.uniqueKey}`,
-                  timestamp: reg.registrationDate || new Date().toISOString(),
-                };
-                this.addSessionUnlockedUid(reg.uniqueKey);
-                svcMapTouched = true;
+            const canHydrateSvc = now - (this.lastLocalWriteAt['db_service_registrations'] || 0) >= this.WRITE_GUARD_MS;
+            if (canHydrateSvc) {
+              const svcRegs: any[] = Array.isArray(serverState['db_service_registrations'])
+                ? serverState['db_service_registrations']
+                : [];
+              const currentSvcMap = JSON.parse(localStorage.getItem('scoders_registered_services') || '{}');
+              let svcMapTouched = false;
+              const cancelledSvcKeys = new Set<string>();
+              for (const reg of svcRegs) {
+                const regEmail = String(reg?.clientProfile?.email || '').trim().toLowerCase();
+                const regKey = String(reg?.uniqueKey || '').trim().toUpperCase();
+                const isCancelledOrRevoked =
+                  reg?.projectStatus === 'Cancelled' ||
+                  reg?.projectStatus === 'Revoked' ||
+                  Boolean(reg?.isRevoked);
+                if (isCancelledOrRevoked) {
+                  if (regKey) cancelledSvcKeys.add(regKey);
+                  if (reg?.serviceId && currentSvcMap[reg.serviceId]) {
+                    const existingKey = String(currentSvcMap[reg.serviceId]?.key || '').trim().toUpperCase();
+                    if (!regKey || existingKey === regKey) {
+                      delete currentSvcMap[reg.serviceId];
+                      svcMapTouched = true;
+                    }
+                  }
+                  continue;
+                }
+                if (regEmail === activeEmail && reg?.serviceId && regKey) {
+                  const resolvedNotes = reg.notes || reg.projectRequirements || currentSvcMap[reg.serviceId]?.notes || '';
+                  currentSvcMap[reg.serviceId] = {
+                    ...(currentSvcMap[reg.serviceId] || {}),
+                    key: reg.uniqueKey,
+                    name: reg.clientProfile?.name || currentSvcMap[reg.serviceId]?.name || 'Registered Client',
+                    email: regEmail,
+                    role: reg.clientProfile?.company || currentSvcMap[reg.serviceId]?.role || 'Client Partner',
+                    phone: reg.clientProfile?.phone || currentSvcMap[reg.serviceId]?.phone || '',
+                    requirements: reg.projectRequirements || currentSvcMap[reg.serviceId]?.requirements || resolvedNotes || '',
+                    notes: resolvedNotes,
+                    budget: reg.budget || currentSvcMap[reg.serviceId]?.budget || 'TBD',
+                    timeline: reg.timeline || currentSvcMap[reg.serviceId]?.timeline || 'TBD',
+                    chatId: reg.chatId || `chat-svc-${reg.uniqueKey}`,
+                    timestamp: reg.registrationDate || new Date().toISOString(),
+                  };
+                  this.addSessionUnlockedUid(regKey);
+                  svcMapTouched = true;
+                }
               }
-            }
-            if (svcMapTouched) {
-              localStorage.setItem('scoders_registered_services', JSON.stringify(currentSvcMap));
+              if (cancelledSvcKeys.size > 0) {
+                this.removeSessionUnlockedUids(cancelledSvcKeys);
+              }
+              if (svcMapTouched) {
+                localStorage.setItem('scoders_registered_services', JSON.stringify(currentSvcMap));
+              }
             }
 
-            const wkspRegs: any[] = Array.isArray(serverState['db_workshop_registrations'])
-              ? serverState['db_workshop_registrations']
-              : [];
-            const revokedMap = serverState['scoders_revoked_passes'] || {};
-            const currentWkspMap = JSON.parse(localStorage.getItem('scoders_registered_workshops') || '{}');
-            let wkspMapTouched = false;
-            for (const reg of wkspRegs) {
-              const regEmail = String(reg?.participantProfile?.email || '').trim().toLowerCase();
-              const regKey = String(reg?.uniqueAccessKey || '').trim().toUpperCase();
-              if (
-                regEmail === activeEmail &&
-                reg?.workshopId &&
-                regKey &&
-                !reg?.isRevoked &&
-                reg?.paymentStatus !== 'Cancelled' &&
-                reg?.paymentStatus !== 'Revoked' &&
-                !revokedMap[regKey]
-              ) {
-                currentWkspMap[reg.workshopId] = {
-                  ...(currentWkspMap[reg.workshopId] || {}),
-                  key: regKey,
-                  name: reg.participantProfile?.name || 'Registered Attendee',
-                  email: regEmail,
-                  role: reg.participantProfile?.role || 'Developer',
-                  phone: reg.participantProfile?.phone || '',
-                  notes: reg.notes || currentWkspMap[reg.workshopId]?.notes || '',
-                  tickets: 1,
-                  totalPaid: Number(reg.amountPaid) || 0,
-                  chatId: reg.chatId || `chat-wksp-${regKey}`,
-                  timestamp: reg.paymentDate || new Date().toLocaleDateString(),
-                };
-                this.addSessionUnlockedUid(regKey);
-                wkspMapTouched = true;
+            const canHydrateWksp = now - (this.lastLocalWriteAt['db_workshop_registrations'] || 0) >= this.WRITE_GUARD_MS;
+            if (canHydrateWksp) {
+              const wkspRegs: any[] = Array.isArray(serverState['db_workshop_registrations'])
+                ? serverState['db_workshop_registrations']
+                : [];
+              const revokedMap = serverState['scoders_revoked_passes'] || {};
+              const currentWkspMap = JSON.parse(localStorage.getItem('scoders_registered_workshops') || '{}');
+              let wkspMapTouched = false;
+              const cancelledWkspKeys = new Set<string>();
+              for (const reg of wkspRegs) {
+                const regEmail = String(reg?.participantProfile?.email || '').trim().toLowerCase();
+                const regKey = String(reg?.uniqueAccessKey || '').trim().toUpperCase();
+                const isInactive =
+                  Boolean(reg?.isRevoked) ||
+                  reg?.paymentStatus === 'Cancelled' ||
+                  reg?.paymentStatus === 'Revoked' ||
+                  Boolean(regKey && revokedMap[regKey]);
+                if (isInactive) {
+                  if (regKey) cancelledWkspKeys.add(regKey);
+                  if (reg?.workshopId && currentWkspMap[reg.workshopId]) {
+                    const existingKey = String(currentWkspMap[reg.workshopId]?.key || '').trim().toUpperCase();
+                    if (!regKey || existingKey === regKey) {
+                      delete currentWkspMap[reg.workshopId];
+                      wkspMapTouched = true;
+                    }
+                  }
+                  continue;
+                }
+                if (regEmail === activeEmail && reg?.workshopId && regKey) {
+                  currentWkspMap[reg.workshopId] = {
+                    ...(currentWkspMap[reg.workshopId] || {}),
+                    key: regKey,
+                    name: reg.participantProfile?.name || 'Registered Attendee',
+                    email: regEmail,
+                    role: reg.participantProfile?.role || 'Developer',
+                    phone: reg.participantProfile?.phone || '',
+                    notes: reg.notes || currentWkspMap[reg.workshopId]?.notes || '',
+                    tickets: 1,
+                    totalPaid: Number(reg.amountPaid) || 0,
+                    chatId: reg.chatId || `chat-wksp-${regKey}`,
+                    timestamp: reg.paymentDate || new Date().toLocaleDateString(),
+                  };
+                  this.addSessionUnlockedUid(regKey);
+                  wkspMapTouched = true;
+                }
               }
-            }
-            if (wkspMapTouched) {
-              localStorage.setItem('scoders_registered_workshops', JSON.stringify(currentWkspMap));
+              if (cancelledWkspKeys.size > 0) {
+                this.removeSessionUnlockedUids(cancelledWkspKeys);
+              }
+              if (wkspMapTouched) {
+                localStorage.setItem('scoders_registered_workshops', JSON.stringify(currentWkspMap));
+              }
             }
           }
         } catch {}
@@ -1446,6 +1497,7 @@ export class DatabaseEngine {
         }
         return true;
       });
+      this.markLocalWrite('db_service_registrations');
       localStorage.setItem('db_service_registrations', JSON.stringify(remainingRegs));
 
       const regServicesRaw = localStorage.getItem('scoders_registered_services');
@@ -1466,6 +1518,8 @@ export class DatabaseEngine {
         localStorage.setItem('scoders_registered_services', JSON.stringify(regServices));
       }
 
+      this.removeSessionUnlockedUids(matchedKeys);
+
       const uidsRaw = localStorage.getItem('db_registration_uids');
       if (uidsRaw) {
         const uids = JSON.parse(uidsRaw);
@@ -1475,6 +1529,7 @@ export class DatabaseEngine {
             const recUid = String(u?.uid || '').trim().toUpperCase();
             return !(recUid && matchedKeys.has(recUid));
           });
+          this.markLocalWrite('db_registration_uids');
           localStorage.setItem('db_registration_uids', JSON.stringify(filteredUids));
         }
       }
@@ -1488,16 +1543,19 @@ export class DatabaseEngine {
         if (params.serviceId && c.serviceId === params.serviceId && cleanEmail && cEmail === cleanEmail) return false;
         return true;
       });
+      this.markLocalWrite('db_chats');
       localStorage.setItem('db_chats', JSON.stringify(remainingChats));
 
       const remainingFiles = this.getFiles().filter(
         (f) => !matchedFileIds.has(f.id) && !matchedRegIds.has(f.registrationId)
       );
+      this.markLocalWrite('db_files');
       localStorage.setItem('db_files', JSON.stringify(remainingFiles));
 
       const remainingFeedbacks = this.getFeedbacks().filter(
         (fb) => fb.type !== 'service' || !matchedRegIds.has(fb.registrationId)
       );
+      this.markLocalWrite('db_feedbacks');
       localStorage.setItem('db_feedbacks', JSON.stringify(remainingFeedbacks));
 
       // Remove any auto-save draft for this cancelled service
@@ -1511,6 +1569,14 @@ export class DatabaseEngine {
         window.dispatchEvent(new Event('scoders_data_change'));
         window.dispatchEvent(new Event('scoders_sessions_change'));
         window.dispatchEvent(new Event('storage'));
+      }
+
+      // 3. Remove matching registration document(s) from Cloud Firestore (best effort, bounded wait)
+      if (matchedKeys.size > 0) {
+        await Promise.race([
+          Promise.allSettled(Array.from(matchedKeys).map((k) => deleteRegistrationFromFirestore(k))),
+          new Promise((resolve) => setTimeout(resolve, 2500)),
+        ]);
       }
 
       return { success: true };
@@ -1727,6 +1793,7 @@ export class DatabaseEngine {
         }
         return true;
       });
+      this.markLocalWrite('db_workshop_registrations');
       localStorage.setItem('db_workshop_registrations', JSON.stringify(remainingRegs));
 
       const regWkspsRaw = localStorage.getItem('scoders_registered_workshops');
@@ -1747,6 +1814,8 @@ export class DatabaseEngine {
         localStorage.setItem('scoders_registered_workshops', JSON.stringify(regWksps));
       }
 
+      this.removeSessionUnlockedUids(matchedKeys);
+
       const uidsRaw = localStorage.getItem('db_registration_uids');
       if (uidsRaw) {
         const uids = JSON.parse(uidsRaw);
@@ -1756,6 +1825,7 @@ export class DatabaseEngine {
             const recUid = String(u?.uid || '').trim().toUpperCase();
             return !(recUid && matchedKeys.has(recUid));
           });
+          this.markLocalWrite('db_registration_uids');
           localStorage.setItem('db_registration_uids', JSON.stringify(filteredUids));
         }
       }
@@ -1769,16 +1839,19 @@ export class DatabaseEngine {
         if (params.workshopId && c.workshopId === params.workshopId && cleanEmail && cEmail === cleanEmail) return false;
         return true;
       });
+      this.markLocalWrite('db_chats');
       localStorage.setItem('db_chats', JSON.stringify(remainingChats));
 
       const remainingFiles = this.getFiles().filter(
         (f) => !matchedFileIds.has(f.id) && !matchedRegIds.has(f.registrationId)
       );
+      this.markLocalWrite('db_files');
       localStorage.setItem('db_files', JSON.stringify(remainingFiles));
 
       const remainingFeedbacks = this.getFeedbacks().filter(
         (fb) => fb.type !== 'workshop' || !matchedRegIds.has(fb.registrationId)
       );
+      this.markLocalWrite('db_feedbacks');
       localStorage.setItem('db_feedbacks', JSON.stringify(remainingFeedbacks));
 
       const revokedMap = this.getRevokedPasses();
@@ -1790,6 +1863,7 @@ export class DatabaseEngine {
         }
       });
       if (touchedRevoked) {
+        this.markLocalWrite('scoders_revoked_passes');
         localStorage.setItem('scoders_revoked_passes', JSON.stringify(revokedMap));
       }
 
@@ -1804,6 +1878,14 @@ export class DatabaseEngine {
         window.dispatchEvent(new Event('scoders_data_change'));
         window.dispatchEvent(new Event('scoders_sessions_change'));
         window.dispatchEvent(new Event('storage'));
+      }
+
+      // 3. Remove matching registration document(s) from Cloud Firestore (best effort, bounded wait)
+      if (matchedKeys.size > 0) {
+        await Promise.race([
+          Promise.allSettled(Array.from(matchedKeys).map((k) => deleteRegistrationFromFirestore(k))),
+          new Promise((resolve) => setTimeout(resolve, 2500)),
+        ]);
       }
 
       return { success: true };

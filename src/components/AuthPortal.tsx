@@ -3,7 +3,8 @@ import {
   ShieldCheck, Lock, Unlock, Users, Globe, Receipt, Cpu, BookOpen,
   ArrowRight, Mail, Phone, Building, User, Key, Eye, EyeOff, 
   CheckCircle, Clock, FileText, ChevronRight, MessageSquare, Send,
-  Award, Sparkles, Terminal, Activity, LogOut, Check, Settings, RefreshCw
+  Award, Sparkles, Terminal, Activity, LogOut, Check, Settings, RefreshCw,
+  AlertTriangle, Trash2, X
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { AppUser } from '../types';
@@ -89,18 +90,71 @@ export default function AuthPortal({ user, authToken, onLogin, onLogout, onOpenP
   const [cloudBackupMsg, setCloudBackupMsg] = useState<string | null>(null);
   const [copiedPortalUid, setCopiedPortalUid] = useState<string | null>(null);
   const [portalRefreshTick, setPortalRefreshTick] = useState(0);
+  const [cancelTarget, setCancelTarget] = useState<{
+    type: 'service' | 'workshop';
+    itemId: string;
+    title: string;
+    key: string;
+    email?: string;
+    chatId?: string;
+  } | null>(null);
+  const [isCancellingPass, setIsCancellingPass] = useState(false);
+  const [cancelPassError, setCancelPassError] = useState<string | null>(null);
+  const [cancelPassNotice, setCancelPassNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const bump = () => setPortalRefreshTick((n) => n + 1);
     window.addEventListener('scoders_db_change', bump);
     window.addEventListener('scoders_sessions_change', bump);
     window.addEventListener('scoders_data_change', bump);
+    window.addEventListener('scoders_registered_workshops_changed', bump);
+    window.addEventListener('storage', bump);
     return () => {
       window.removeEventListener('scoders_db_change', bump);
       window.removeEventListener('scoders_sessions_change', bump);
       window.removeEventListener('scoders_data_change', bump);
+      window.removeEventListener('scoders_registered_workshops_changed', bump);
+      window.removeEventListener('storage', bump);
     };
   }, []);
+
+  const handleConfirmCancelPass = async () => {
+    if (!cancelTarget || isCancellingPass) return;
+    setIsCancellingPass(true);
+    setCancelPassError(null);
+    setCancelPassNotice(null);
+    try {
+      const result =
+        cancelTarget.type === 'service'
+          ? await DatabaseEngine.cancelServiceOrder({
+              serviceId: cancelTarget.itemId,
+              uniqueKey: cancelTarget.key,
+              clientEmail: cancelTarget.email || user?.email,
+              chatId: cancelTarget.chatId,
+            })
+          : await DatabaseEngine.cancelWorkshopOrder({
+              workshopId: cancelTarget.itemId,
+              uniqueKey: cancelTarget.key,
+              clientEmail: cancelTarget.email || user?.email,
+              chatId: cancelTarget.chatId,
+            });
+      if (!result.success) {
+        setCancelPassError(result.error || 'Failed to cancel registration. Please try again.');
+        return;
+      }
+      const cancelledTitle = cancelTarget.title;
+      const cancelledLabel = cancelTarget.type === 'service' ? 'service order' : 'workshop registration';
+      setCancelTarget(null);
+      setPortalRefreshTick((n) => n + 1);
+      setCancelPassNotice(
+        `Your ${cancelledLabel} for "${cancelledTitle}" has been permanently cancelled and removed from your account and database.`
+      );
+    } catch (err: any) {
+      setCancelPassError(err?.message || 'Unexpected error while cancelling registration.');
+    } finally {
+      setIsCancellingPass(false);
+    }
+  };
 
   // Load client's personalized mock invoices on mount / login
   useEffect(() => {
@@ -1231,19 +1285,46 @@ export default function AuthPortal({ user, authToken, onLogin, onLogout, onOpenP
             void portalRefreshTick;
             const userEmail = String(user.email || '').trim().toLowerCase();
             const sessionUids = new Set(DatabaseEngine.getSessionUnlockedUids());
-            const svcRegs = DatabaseEngine.getServiceRegistrations().filter(
-              (r) =>
+            const seenSvcKeys = new Set<string>();
+            const svcRegs = DatabaseEngine.getServiceRegistrations().filter((r) => {
+              if (
+                r.projectStatus === 'Cancelled' ||
+                (r.projectStatus as string) === 'Revoked' ||
+                Boolean((r as any).isRevoked)
+              ) {
+                return false;
+              }
+              const uid = String(r.uniqueKey || '').trim().toUpperCase();
+              const matchesUser =
                 String(r.clientProfile?.email || '').trim().toLowerCase() === userEmail ||
-                sessionUids.has(String(r.uniqueKey || '').trim().toUpperCase())
-            );
-            const wkspRegs = DatabaseEngine.getWorkshopRegistrations().filter(
-              (r) =>
-                !r.isRevoked &&
-                r.paymentStatus !== 'Cancelled' &&
-                r.paymentStatus !== 'Revoked' &&
-                (String(r.participantProfile?.email || '').trim().toLowerCase() === userEmail ||
-                  sessionUids.has(String(r.uniqueAccessKey || '').trim().toUpperCase()))
-            );
+                sessionUids.has(uid);
+              if (!matchesUser) return false;
+              if (uid) {
+                if (seenSvcKeys.has(uid)) return false;
+                seenSvcKeys.add(uid);
+              }
+              return true;
+            });
+            const seenWkspKeys = new Set<string>();
+            const wkspRegs = DatabaseEngine.getWorkshopRegistrations().filter((r) => {
+              if (
+                r.isRevoked ||
+                r.paymentStatus === 'Cancelled' ||
+                r.paymentStatus === 'Revoked'
+              ) {
+                return false;
+              }
+              const uid = String(r.uniqueAccessKey || '').trim().toUpperCase();
+              const matchesUser =
+                String(r.participantProfile?.email || '').trim().toLowerCase() === userEmail ||
+                sessionUids.has(uid);
+              if (!matchesUser) return false;
+              if (uid) {
+                if (seenWkspKeys.has(uid)) return false;
+                seenWkspKeys.add(uid);
+              }
+              return true;
+            });
             let eventTickets: any[] = [];
             try {
               const rawTickets = JSON.parse(localStorage.getItem('scoders_event_tickets') || '[]');
@@ -1287,6 +1368,20 @@ export default function AuthPortal({ user, authToken, onLogin, onLogout, onOpenP
                   </div>
                 )}
 
+                {cancelPassNotice && (
+                  <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs font-mono text-emerald-300 flex items-center justify-between gap-3">
+                    <span>{cancelPassNotice}</span>
+                    <button
+                      type="button"
+                      onClick={() => setCancelPassNotice(null)}
+                      className="text-emerald-300/80 hover:text-white cursor-pointer shrink-0"
+                      title="Dismiss message"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
                 {totalItems === 0 ? (
                   <div className="p-5 rounded-2xl bg-brand-dark/60 border border-white/5 text-xs text-gray-400 font-mono">
                     No active Service, Workshop, or Event UIDs linked to this account yet. Register from Services, Workshops, or Events—or verify an existing UID there—and it will appear here permanently.
@@ -1323,6 +1418,27 @@ export default function AuthPortal({ user, authToken, onLogin, onLogout, onOpenP
                               Saved Notes: {reg.notes || reg.projectRequirements}
                             </p>
                           )}
+                          <div className="pt-1 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCancelPassError(null);
+                                setCancelPassNotice(null);
+                                setCancelTarget({
+                                  type: 'service',
+                                  itemId: reg.serviceId,
+                                  title: reg.selectedServiceTitle || 'Service Order',
+                                  key: uid,
+                                  email: reg.clientProfile?.email || user.email,
+                                  chatId: reg.chatId || undefined,
+                                });
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-600 border border-red-500/25 text-red-400 hover:text-white text-[11px] font-mono font-bold uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Cancel Order</span>
+                            </button>
+                          </div>
                         </div>
                       );
                     })}
@@ -1359,6 +1475,27 @@ export default function AuthPortal({ user, authToken, onLogin, onLogout, onOpenP
                               Saved Notes: {reg.notes}
                             </p>
                           )}
+                          <div className="pt-1 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCancelPassError(null);
+                                setCancelPassNotice(null);
+                                setCancelTarget({
+                                  type: 'workshop',
+                                  itemId: reg.workshopId,
+                                  title: reg.workshopTitle || 'Workshop Registration',
+                                  key: uid,
+                                  email: reg.participantProfile?.email || user.email,
+                                  chatId: reg.chatId || undefined,
+                                });
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-600 border border-red-500/25 text-red-400 hover:text-white text-[11px] font-mono font-bold uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Cancel Registration</span>
+                            </button>
+                          </div>
                         </div>
                       );
                     })}
@@ -1785,6 +1922,96 @@ export default function AuthPortal({ user, authToken, onLogin, onLogout, onOpenP
                   className="flex-1 py-3 bg-white/5 hover:bg-white/10 text-white border border-white/10 rounded-xl text-xs font-display font-bold uppercase tracking-wider transition-all cursor-pointer focus:outline-none"
                 >
                   Dismiss
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+      {/* Confirmation Pop-Up Modal for Permanent Service / Workshop Cancellation */}
+      <AnimatePresence>
+        {cancelTarget && (
+          <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => { if (!isCancellingPass) setCancelTarget(null); }}
+              className="absolute inset-0 bg-black/80 backdrop-blur-md"
+            />
+
+            <motion.div
+              initial={{ scale: 0.94, opacity: 0, y: 12 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.94, opacity: 0, y: 12 }}
+              className="relative z-10 w-full max-w-lg bg-[#121422] border border-red-500/40 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5 text-left"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="p-3 rounded-2xl bg-red-500/15 border border-red-500/30 text-red-400 shrink-0">
+                    <AlertTriangle className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-mono text-red-400 uppercase tracking-widest font-bold block">
+                      {cancelTarget.type === 'service' ? 'Permanent Service Cancellation' : 'Permanent Workshop Cancellation'}
+                    </span>
+                    <h3 className="text-lg sm:text-xl font-display font-extrabold text-white leading-tight">
+                      Cancel &quot;{cancelTarget.title}&quot;?
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isCancellingPass}
+                  onClick={() => setCancelTarget(null)}
+                  className="p-1.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                  title="Close warning"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="bg-red-500/10 border border-red-500/25 rounded-2xl p-4 space-y-3 text-xs sm:text-sm text-gray-200 leading-relaxed">
+                <p className="text-gray-100 leading-relaxed">
+                  Are you sure you want to cancel this order/registration? Once you confirm the cancellation, your order/registration and associated information will be permanently deleted from our database. Please note that if you cancel by mistake or intentionally, you will be solely responsible for your decision. S-CODERS and its team will not be held responsible for cancellations made by you. Do you wish to proceed?
+                </p>
+                {cancelTarget.key && (
+                  <p className="text-[11px] font-mono text-red-300 pt-1 border-t border-red-500/20">
+                    {cancelTarget.type === 'service' ? 'Order Key:' : 'Registration Pass:'}{' '}
+                    <span className="text-white font-bold">{cancelTarget.key}</span> • Permanent database removal cannot be undone.
+                  </p>
+                )}
+              </div>
+
+              {cancelPassError && (
+                <div className="p-3 rounded-xl bg-red-500/20 border border-red-500/40 text-red-200 text-xs font-mono">
+                  {cancelPassError}
+                </div>
+              )}
+
+              <div className="flex flex-col-reverse sm:flex-row gap-3 pt-1">
+                <button
+                  type="button"
+                  disabled={isCancellingPass}
+                  onClick={() => setCancelTarget(null)}
+                  className="flex-1 py-3 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white font-mono text-xs font-bold uppercase tracking-wider transition-all cursor-pointer disabled:opacity-50"
+                >
+                  Go Back
+                </button>
+                <button
+                  type="button"
+                  disabled={isCancellingPass}
+                  onClick={handleConfirmCancelPass}
+                  className="flex-1 py-3 px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white font-display font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-lg shadow-red-600/25 cursor-pointer disabled:opacity-60"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>
+                    {isCancellingPass
+                      ? cancelTarget.type === 'service'
+                        ? 'Deleting Order...'
+                        : 'Deleting Registration...'
+                      : 'Confirm Cancellation'}
+                  </span>
                 </button>
               </div>
             </motion.div>
